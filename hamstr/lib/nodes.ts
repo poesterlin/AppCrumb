@@ -1,4 +1,5 @@
-// Where apps run. There is always the normal celld node; a second, isolated one
+// Where apps run. People see the modes as "Normal" and "Extra secure"; here the
+// second is called isolated, after what it does. There is always the normal celld node; a second, isolated one
 // is optional: a process of its own, with its own storage, keys and tokens. An
 // app that breaks out of its isolate there finds none of the normal node's data.
 // The apps on one node share it, so the isolated apps are not walled off from

@@ -1,9 +1,10 @@
 <script>
 	// The shell's "Where it runs" dialog: any page calls askMode(app). It moves an
-	// app, with all of its items, between the normal and the isolated node.
+	// app, with all of its items, between the normal and the isolated (extra secure) node.
 	import { invalidateAll } from "$app/navigation";
 	import { page } from "$app/state";
 	import { api } from "#lib/client/api.ts";
+	import { MODE_LABEL } from "#lib/client/install.ts";
 	import { modeState, oops, toast } from "#lib/client/ui.svelte.ts";
 	import { plural } from "@hamstr/ui/format.ts";
 	import Modal from "@hamstr/ui/components/Modal.svelte";
@@ -40,10 +41,11 @@
 
 	async function move() {
 		const { slug, name } = app;
+		const label = MODE_LABEL[mode];
 		busy = true;
 		try {
 			const { failed } = await api(`/api/apps/${slug}/mode`, { method: "POST", body: { mode } });
-			toast(failed.length ? `${name} now runs ${mode}, but ${plural(failed.length, "item")} could not be moved and stayed where they were` : `${name} now runs ${mode}`, failed.length > 0);
+			toast(failed.length ? `${name} is now in ${label} mode, but ${plural(failed.length, "item")} could not be moved and stayed where they were` : `${name} is now in ${label} mode`, failed.length > 0);
 			busy = false;
 			modeState.app = null;
 			// An open item reloads: its frame may show the notice from during the move.
@@ -60,9 +62,9 @@
 	<Modal title="Where {app.name} runs" onclose={close}>
 		<div class="card-head gap-bottom">
 			<AppIcon {app} />
-			<p class="dim flush">Isolated apps share a separate process and storage, so one that breaks out of its sandbox can't read your normal apps' data. It could still reach the other isolated apps.</p>
+			<p class="dim flush">Every app runs in a sandbox. Extra secure apps also share a separate process and storage, so one that breaks out can't read your normal apps' data. It could still reach the other extra secure apps.</p>
 		</div>
-		<ModeChoice bind:mode modes={["isolated", "normal"]} disabled={busy} legend="Mode" />
+		<ModeChoice bind:mode modes={["normal", "isolated"]} disabled={busy} legend="Mode" />
 		<ModeNotes {app} {items} {retry} {pending} />
 		<div class="sheet-foot">
 			<button type="button" class="button ghost" onclick={close} disabled={busy}>Cancel</button>

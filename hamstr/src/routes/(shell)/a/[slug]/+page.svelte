@@ -158,7 +158,7 @@
 					{#if app.egress.length}<span class="chip warn" title="Can connect to: {app.egress.join(", ")}">Uses the internet</span>{:else}<span class="chip" title="Can't connect to anything outside this Hamstr; its data never leaves it">Doesn't use the internet</span>{/if}
 					{#if app.devices.includes("microphone")}<span class="chip warn" title="Can ask to use your microphone">Uses the microphone</span>{/if}
 					{#if app.canExport}<span class="chip">Exports data</span>{/if}
-					{#if app.mode === "isolated"}<span class="chip" title="Runs in a separate process with its own storage, away from the normal apps">Isolated</span>{/if}
+					{#if app.mode === "isolated"}<span class="chip" title="Runs in a separate process with its own storage, away from the normal apps">Extra secure</span>{/if}
 					{#if app.unmoved}<span class="chip warn" title="They work, but could not be moved to where the app runs now. An admin can try again under “Where it runs”.">{app.unmoved} not moved yet</span>{/if}
 				</div>
 			</div>
@@ -321,7 +321,7 @@
 		</div>
 		<dl class="facts small">
 			<dt>Installed</dt><dd>{shortDate(app.installedAt)}</dd>
-			{#if app.modes.length > 1 || app.mode === "isolated"}<dt>Runs</dt><dd>{app.mode === "isolated" ? "Isolated" : "With the normal apps"}</dd>{/if}
+			{#if app.modes.length > 1 || app.mode === "isolated"}<dt>Runs</dt><dd>{app.mode === "isolated" ? "Extra secure, away from the normal apps" : "Normal"}</dd>{/if}
 			<dt>Updated</dt><dd>{shortDate(app.updatedAt)}</dd>
 			{#if app.homepage}<dt>Website</dt><dd><a href={app.homepage} target="_blank" rel="noopener noreferrer">{app.homepage}</a></dd>{/if}
 			{#if app.source}<dt>Source</dt><dd><a href={app.source} target="_blank" rel="noopener noreferrer">{app.source}</a></dd>{/if}

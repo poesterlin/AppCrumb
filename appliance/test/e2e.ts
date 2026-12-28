@@ -97,7 +97,7 @@ try {
 	t = performance.now();
 	const installed = await api(ada, "POST", "/api/apps", { id: "e2e/pinboard" });
 	assert.equal(installed.status, 200, installed.text);
-	assert.equal(installed.json.app.mode, "isolated", "new apps run on the second node");
+	assert.equal(installed.json.app.mode, "normal", "the default for a new app");
 	console.log(`installed pinboard from the store: ${ms(t)}`);
 	const board = (await api(ada, "POST", "/api/crumbs", { slug: "pinboard", title: "Kitchen" })).json.crumb;
 	assert.equal((await go(ada, (await api(ada, "POST", `/api/crumbs/${board.id}/open`, { path: "/" })).json.url)).status, 303);
@@ -119,8 +119,8 @@ try {
 	assert.notEqual((await eve.request("GET", "/", { host: host(board.id) })).status, 200);
 	console.log("admin.internal 404 at the front door; crumb closed to anonymous, to Eve and to direct celld requests");
 
-	// To the normal node and back to the isolated one, data and session included.
-	for (const mode of ["normal", "isolated"]) {
+	// To the isolated node, back, and there again to stay; data and session included.
+	for (const mode of ["isolated", "normal", "isolated"]) {
 		t = performance.now();
 		const moved = await api(ada, "POST", "/api/apps/pinboard/mode", { mode });
 		assert.deepEqual([moved.status, moved.json.moved, moved.json.failed], [200, 1, []], moved.text);

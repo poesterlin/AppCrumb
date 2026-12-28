@@ -543,8 +543,8 @@ services:
       - 'traefik.http.routers.hamstr-crumbs.service=hamstr'
       - 'traefik.http.services.hamstr.loadbalancer.server.port=3000'
 
-  # A second store and celld node for the apps that run isolated in Hamstr
-  # (docs/SECURITY.md, "Isolated apps"). Off unless COMPOSE_PROFILES includes
+  # A second store and celld node for the apps in Extra secure mode in Hamstr
+  # (docs/SECURITY.md, "Extra secure apps"). Off unless COMPOSE_PROFILES includes
   # "isolated" and CELLD_ISOLATED_API is set (see .env.example). It shares nothing
   # with the node above: its own store, keys, tokens, volumes and network. Only
   # Hamstr is on both networks, so code that breaks out of this node reaches

@@ -10,7 +10,7 @@ import { BundleError } from "../../../../packages/app-format/bundle.ts";
 import { ManifestError, validateManifest } from "../../../../packages/app-format/manifest.ts";
 import { CelldError, downloadBundle } from "../../../lib/celld.ts";
 import { AuthError, createCore as createAccounts } from "../../../lib/auth/core.ts";
-import { createInflight, createNodes, type NodeSettings } from "../../../lib/nodes.ts";
+import { MODES, createInflight, createNodes, type NodeSettings } from "../../../lib/nodes.ts";
 import { safePath } from "../../../lib/path.ts";
 import { siteOf } from "../../../lib/site.ts";
 import { createStores, ensureStores } from "../../../lib/stores.ts";
@@ -1205,7 +1205,7 @@ export function createCore(options: CoreOptions = {}) {
 		moveApp: moves.moveApp,
 		resumeMoves: moves.resume,
 		/** The modes a new app can be installed in; the first is the default. */
-		modes: nodes.isolated ? ["isolated", "normal"] : ["normal"],
+		modes: nodes.isolated ? MODES : MODES.slice(0, 1),
 		isolationGap: nodes.isolated ? config.isolationGap : null,
 		trackRequest: inflight.track,
 		accounts,

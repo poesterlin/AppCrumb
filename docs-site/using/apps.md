@@ -2,8 +2,8 @@
 
 ::: warning Run apps you trust
 The runtime does not yet claim to sandbox deliberately hostile apps; that is a goal. The official store moderates its
-catalog, which lowers the risk, but moderation is not containment. Keep backups, and run apps you are unsure about
-[isolated](#where-an-app-runs).
+catalog, which lowers the risk, but moderation is not containment. Keep backups, and run apps you are unsure about in
+[Extra secure mode](#where-an-app-runs).
 :::
 
 ## Getting an app
@@ -20,11 +20,11 @@ When an admin gets an app, Hamstr asks where it should run:
 
 | Mode | Runs | For |
 | --- | --- | --- |
-| **Isolated** (the default) | in a separate process with its own storage, keys and user | apps you do not fully trust |
-| **Normal** | together with your other normal apps and your own sites | apps you trust |
+| **Normal** (recommended) | together with your other apps and your own sites | most apps |
+| **Extra secure** | in a separate process with its own storage, keys and user | apps you do not fully trust |
 
-An isolated app that breaks out of its sandbox cannot read your normal apps' data. It could still reach the other
-isolated apps, which share that process. [Security](/reference/security#isolated-apps) has the details, and what is
+Every app runs in a sandbox, in both modes. An extra secure app that breaks out of it cannot read your normal apps'
+data. It could still reach the other extra secure apps, which share that process. [Security](/reference/security#extra-secure-apps) has the details, and what is
 weaker on Home Assistant.
 
 Apps you had before version 0.4.0 stay normal. To change an app, open its **⋯** menu and pick **Where it runs…**. All

@@ -68,7 +68,7 @@ Release: tag `vX.Y.Z`, then set `version` in `ha-addon/config.yaml` to it.
 | `HAMSTR_SCHEME` | `https` | `http` only for tests |
 | `OIDC_NAME`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | The first sign-in provider (afterwards: Settings → Sign-in). The issuer must be HTTPS. Redirect URI: `https://<HAMSTR_HOST>/auth/callback/<name in lowercase>` |
 | `HAMSTR_STORE`, `HAMSTR_STORE_PUBLIC` | `https://appcrumb.store` | Seeds the first AppCrumb URL; Settings → Stores manages the list after that |
-| `HAMSTR_ISOLATED_APPS` | `on` | `off`: no second store and node for the apps that run isolated ([below](#isolated-apps)) |
+| `HAMSTR_ISOLATED_APPS` | `on` | `off`: no second store and node for apps in Extra secure mode ([below](#extra-secure-apps)) |
 | `HAMSTR_SINGLE_USER` | `0` | `1`: every service runs as uid 10001, without separation ([below](#users)) |
 | `SITE_*`, `CELLD_V8_HEAP_LIMIT_MB`, `CELLD_LTX_RETENTION_SECS`, `S3_FSYNC` | as in the compose stack | See `.env.example` in the project root |
 
@@ -155,8 +155,8 @@ tar -C /tmp/bundle -cf - . | docker exec -i hamstr /app/with-env /app/push.sh bl
 | `hamstr` (10003) | Hamstr, tailscaled | `hamstr/`, `tailscale/` |
 | `names` (10004) | the names agent, lego | `names/`, `tls/` (Caddy may read it) |
 | `caddy` (10005) | Caddy | `caddy/` |
-| `s3_isolated` (10006) | the isolated apps' VersityGW | `s3-isolated/` |
-| `celld_isolated` (10007) | the isolated apps' celld | `celld-isolated/` |
+| `s3_isolated` (10006) | the extra secure apps' VersityGW | `s3-isolated/` |
+| `celld_isolated` (10007) | the extra secure apps' celld | `celld-isolated/` |
 
 Each service gets only the environment it needs (`keep_env` in `users.sh`), so
 code that breaks out of celld cannot read Hamstr's accounts and secret, the
@@ -181,15 +181,15 @@ version works. Everything runs as uid 10001, as before the split, with
 Docker's and Home Assistant's defaults), or when `/data` does not accept file
 owners (some network storage). The log then says "no separation between them".
 
-## Isolated apps
+## Extra secure apps
 
-The second VersityGW and celld run the apps an admin leaves on "Isolated" (the
-default for new apps; [hamstr/README.md](../hamstr/README.md#normal-and-isolated-apps)).
+The second VersityGW and celld run the apps an admin sets to "Extra secure"
+([hamstr/README.md](../hamstr/README.md#normal-and-extra-secure-apps)); the default is "Normal".
 They have users, keys and tokens of their own (`ISOLATED_*` in `secrets.env`,
 added to older installs on their first start) and no sign-in key, since they serve
 nothing but crumbs. They take about 30 MB when idle (measured 120 MB with, 91 MB
 without, for the whole container). `HAMSTR_ISOLATED_APPS=off` leaves them out; their
-data stays, and the isolated apps answer 503 until it is on again.
+data stays, and those apps answer 503 until it is on again.
 
 ## Compared with the compose stack
 

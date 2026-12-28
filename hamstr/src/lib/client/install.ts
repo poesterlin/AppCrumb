@@ -1,7 +1,7 @@
 // Getting and updating apps from the store, shared by the store pages. "Get"
 // goes straight through, unless there is something to decide: hosts on the
 // internet or devices the app did not have before need the admin's consent, and
-// with a node for isolated apps the admin picks where a new app runs.
+// with a second node (extra secure) the admin picks where a new app runs.
 import { api } from "./api.ts";
 import { toast } from "./ui.svelte.ts";
 
@@ -20,6 +20,9 @@ export function newDevices(release, installed) {
 }
 
 export const DEVICE_LABEL = { microphone: "Microphone" };
+
+/** What people see for where an app runs. */
+export const MODE_LABEL = { normal: "Normal", isolated: "Extra secure" };
 
 /** Browsers only hand out the microphone on https (and localhost). */
 export const secureHere = () => typeof window === "undefined" || window.isSecureContext;

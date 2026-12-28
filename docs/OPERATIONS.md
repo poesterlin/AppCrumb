@@ -66,7 +66,7 @@ overlay works with the profiles below.
 Optional parts are compose profiles. Turn them on with `COMPOSE_PROFILES`:
 
 - `hamstr`: Hamstr
-- `isolated`: a second store and node for the apps that run isolated in Hamstr.
+- `isolated`: a second store and node for the apps in Extra secure mode in Hamstr.
   Set the `ISOLATED_*` values and `CELLD_ISOLATED_API` as well (`.env.example`).
   Its data is in `s3-isolated-data`: back it up with `s3-data`
 - `store`: AppCrumb, its Postgres, its moderation site and its demo node

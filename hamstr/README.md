@@ -165,12 +165,12 @@ trash included; the dialog says how many and from whom first. In the API,
 answers 409 while items exist unless called with `?items=delete`. If any
 item's site cannot be deleted, the app stays installed.
 
-### Normal and isolated apps
+### Normal and extra secure apps
 
 With a second celld node, every app has a mode. **Normal** apps run on the main node, together with the
-plain sites. **Isolated** ones run on the second node, which shares no storage,
-key or token with it. New apps are isolated unless the admin picks otherwise;
-apps from before the second node stay normal; an update never changes the mode.
+plain sites. **Extra secure** ones (`isolated` in the API and the code) run on
+the second node, which shares no storage, key or token with it. Apps are normal
+unless the admin picks otherwise; an update never changes the mode.
 
 - `CELLD_ISOLATED_API`, `ISOLATED_ADMIN_TOKEN` and `ISOLATED_PROXY_TOKEN` point
   Hamstr at it. Without them every app is normal and the choice is hidden. The
@@ -242,7 +242,7 @@ Limits worth knowing:
   `document.cookie = "…; domain=example.com"` (the proxy only filters
   `Set-Cookie` headers). For apps you don't trust, use a separate crumb domain —
   that isolates cookies. For the runtime, run them
-  [isolated](#normal-and-isolated-apps), on a node of their own.
+  [extra secure](#normal-and-extra-secure-apps), on a node of their own.
 - The runtime boundary is celld's (isolates in one process), not a VM and not
   yet a claimed hostile-app sandbox: see the checklist in docs/SECURITY.md. Run
   apps you trust. Moderation on the official store lowers risk; it is not

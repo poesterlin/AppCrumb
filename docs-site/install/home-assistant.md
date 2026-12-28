@@ -73,12 +73,12 @@ it to storage that does not keep file owners, make sure the folder is writable b
 share that user instead of each having their own.
 :::
 
-## Isolated apps
+## Extra secure apps
 
-New apps run [isolated](/using/apps#where-an-app-runs) from the ones you trust. This takes about 30 MB of memory; on a
-very small box you can turn it off with the `isolated_apps` option. Home Assistant OS lacks a kernel feature that would
-also keep the two apart on the network, so the separation is [weaker here](/reference/security#isolated-apps) than with
-Docker on a recent Linux.
+Apps you do not fully trust can run in [Extra secure mode](/using/apps#where-an-app-runs), apart from the others. Having
+it available takes about 30 MB of memory; on a very small box you can turn it off with the `isolated_apps` option. Home
+Assistant OS lacks a kernel feature that would also keep the two apart on the network, so the separation is
+[weaker here](/reference/security#extra-secure-apps) than with Docker on a recent Linux.
 
 ## Updating
 

@@ -84,7 +84,7 @@ Be explicit with yourself about these:
 
 - **Sites on one node share one process, one heap and one disk.** This is a capability boundary, not a fault boundary.
   A bug in celld's isolate boundary, in the platform's prelude, or in V8 could let one site affect another. That is what
-  [isolated apps](#isolated-apps) are for.
+  [Extra secure mode](#extra-secure-apps) is for.
 - **Apps run with your node's resources.** A buggy app can use its CPU and memory limits, and fill the bucket with
   writes within its object quota. Limits bound the damage; they do not eliminate it.
 - **Moderation is distribution control, not containment.** The official store checks, reviews and can remove releases.
@@ -95,21 +95,22 @@ Be explicit with yourself about these:
   Hamstr's accounts, your sign-in and DNS credentials, or the certificate's key. It can read the data of the apps on its
   node, and connect to web servers (port 443), your own network's included.
 
-## Isolated apps
+## Extra secure apps
 
 An admin picks for each app [where it runs](/using/apps#where-an-app-runs). Normal apps and your own sites share one
-celld node. Isolated apps share a second one, which has its own process, user, storage, keys and tokens. An isolated app
-that breaks out of its isolate finds none of the normal apps' data, and no key that opens it.
+celld node. Extra secure apps share a second one, which has its own process, user, storage, keys and tokens. An extra secure app
+that breaks out of its isolate finds none of the normal apps' data, and no key that opens it. Normal is the default. Settings, files and the API
+call the second mode `isolated`.
 
 What this does not do:
 
-- **Isolated apps are not separated from each other** by more than celld's isolates.
+- **Extra secure apps are not separated from each other** by more than celld's isolates.
 - **They share the host**: its kernel, and in the appliance also its memory and disk. An app can still use those up.
 - **The network needs a recent kernel.** In the appliance both nodes sit in one container, and celld's operator port has
   no login. So each node may only open connections to its own storage, DNS and port 443. That needs Landlock
   (Linux 6.7 or newer). Without it the log says `this kernel can't limit connections`, and code that breaks out of one
   node could reach the other through its port, and in [home mode](/install/home-mode) Hamstr as the owner. **Home
-  Assistant OS does not have Landlock**, so there isolation is a hurdle, not a wall. In the compose stack the nodes are
+  Assistant OS does not have Landlock**, so there the mode is a hurdle, not a wall. In the compose stack the nodes are
   separate containers on separate networks, on any kernel.
 - **With one shared user** (`--user 10001`, `HAMSTR_SINGLE_USER=1`) there is no real separation.
 
@@ -129,9 +130,9 @@ moderation mistakes happen. Treat it as one input when deciding what to install,
 
 ## Operator checklist
 
-1. **Run apps you trust**, and leave the rest isolated. Treat every install as running code on your machine. For code
+1. **Run apps you trust**, and put the ones you are unsure about in Extra secure mode. Treat every install as running code on your machine. For code
    you expect to be hostile, use a separate install on a separate machine.
-2. **Back up.** An isolated app is still a bug away from deleting its own data. Copy `/data` and `secrets.env`
+2. **Back up.** Any app is still a bug away from deleting its own data. Copy `/data` and `secrets.env`
    together.
 3. **LAN-only by default.** Do not put a personal install in a public tunnel without a reason, sign-in and a backup.
 4. **Use sign-in** for anything with more than one person's data. Home mode has no authentication at all.

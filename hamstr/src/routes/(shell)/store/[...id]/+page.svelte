@@ -34,7 +34,7 @@
 		internetChip(manifest, "this Hamstr"),
 		manifest?.export && { label: "Exports data" },
 		installed && { label: `Installed${installed.version !== latest?.version ? ` · v${installed.version}` : ""}`, tone: "accent" },
-		installed?.mode === "isolated" && { label: "Isolated", title: "Runs in a separate process with its own storage, away from the normal apps" },
+		installed?.mode === "isolated" && { label: "Extra secure", title: "Runs in a separate process with its own storage, away from the normal apps" },
 	].filter(Boolean));
 	const releaseBadges = (release) => [
 		installed?.version === release.version && { label: "Installed", tone: "ok" },
@@ -157,7 +157,7 @@
 							<p class="dim small flush">
 								Installed {shortDate(installed.installedAt)}{installed.updatedAt !== installed.installedAt ? `, updated ${shortDate(installed.updatedAt)}` : ""}.
 								{installed.instances === "single" ? "Everyone gets one, opened straight from Home." : `You have ${plural(installed.mine, "item")}; ${plural(installed.crumbs, "item")} in total, including the trash.`}
-								{#if installed.mode === "isolated"}It runs isolated, away from the normal apps.{/if}
+								{#if installed.mode === "isolated"}It runs in Extra secure mode, away from the normal apps.{/if}
 							</p>
 						</div>
 					{/if}

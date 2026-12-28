@@ -16,7 +16,7 @@ networking does not collide with other services.
 | `47170` | VersityGW (S3) | loopback | |
 | `47180` | celld | loopback | |
 | `47181` | celld internal | loopback | |
-| `47270`, `47280`, `47281` | the same three for isolated apps | loopback | Not with `HAMSTR_ISOLATED_APPS=off`. |
+| `47270`, `47280`, `47281` | the same three for extra secure apps | loopback | Not with `HAMSTR_ISOLATED_APPS=off`. |
 
 Default host mappings:
 

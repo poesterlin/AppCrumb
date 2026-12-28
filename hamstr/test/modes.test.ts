@@ -121,12 +121,12 @@ describe("normal and isolated apps", () => {
 		assert.equal(schema(), 2);
 	});
 
-	it("keeps installed apps normal when the second node appears, and isolates new ones", async () => {
+	it("keeps every app normal when the second node appears, unless the admin picks isolated", async () => {
 		await boot();
 		assert.equal((await api(ada, "GET", "/api/apps/notes")).json.app.mode, "normal");
 		assert.equal((await visit(ada, first)).json.headers["x-celld-proxy-token"], "proxy-normal");
 		const before = normal.calls.length;
-		const r = await api(ada, "POST", "/api/apps", { id: "pub/fetcher", allowEgress: true });
+		const r = await api(ada, "POST", "/api/apps", { id: "pub/fetcher", allowEgress: true, mode: "isolated" });
 		assert.equal(r.status, 200, r.text);
 		assert.equal(r.json.app.mode, "isolated");
 		const id = await item(bob, "fetcher", "Feeds");
@@ -136,7 +136,8 @@ describe("normal and isolated apps", () => {
 		const page = await visit(bob, id);
 		assert.equal(page.json.headers["x-celld-proxy-token"], "proxy-isolated");
 		// Every node only ever sees its own keys (a wrong one gets a 401 or 404 from the mock).
-		assert.ok((await install("gone", "normal")).json.app.mode === "normal", "the admin's choice wins over the default");
+		const plain = (await install("gone")).json.app;
+		assert.deepEqual([plain.mode, plain.modes], ["normal", ["normal", "isolated"]], "normal unless the admin picks otherwise");
 		await api(ada, "DELETE", "/api/apps/gone");
 	});
 

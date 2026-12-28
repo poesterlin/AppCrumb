@@ -6,8 +6,8 @@ configuration:
     name: HTTPS
     description: "off: plain HTTP (home mode). domain: your own domain at a DNS provider. names: a Hamstr names service."
   isolated_apps:
-    name: Isolated apps
-    description: Run a second process for apps you don't fully trust, away from the others. Takes about 30 MB of memory. Set isolated apps to Normal before turning this off.
+    name: Extra secure mode for apps
+    description: Run a second process for apps you don't fully trust, away from the others. Takes about 30 MB of memory. Set apps in that mode to Normal before turning this off.
   env:
     name: Extra settings
     description: NAME=value lines, for example the DNS provider's token (CF_DNS_API_TOKEN=...).

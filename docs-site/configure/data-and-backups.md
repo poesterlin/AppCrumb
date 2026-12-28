@@ -6,7 +6,7 @@ Everything Hamstr knows is in one directory: `/data` in the container.
 /data
 ├── s3/           the bucket: every site's code, assets and Durable Object data
 ├── celld/        celld's local working copy (rebuildable from the bucket)
-├── s3-isolated/, celld-isolated/   the same again, for isolated apps
+├── s3-isolated/, celld-isolated/   the same again, for extra secure apps
 ├── hamstr/       accounts, people, crumbs, the shell's database
 ├── tls/          certificate, key and hostname
 ├── names/        names-service registration and token

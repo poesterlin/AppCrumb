@@ -58,7 +58,7 @@ takedowns and publisher suspensions. That lowers the chance a bad app reaches yo
 cannot prove an app safe. The runtime does not yet claim to sandbox hostile apps either.
 
 So: install apps you trust, prefer the official store over an unreviewed one, and keep backups. If you need to run code
-you do not trust, run it [isolated](/using/apps#where-an-app-runs), or on a separate machine. See [Security](/reference/security).
+you do not trust, run it in [Extra secure mode](/using/apps#where-an-app-runs), or on a separate machine. See [Security](/reference/security).
 
 ## Do apps have internet access?
 

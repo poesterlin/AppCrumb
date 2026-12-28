@@ -64,19 +64,18 @@ export interface MovesDeps {
 
 export function createMoves(d: MovesDeps) {
 	const { db, tx, q, nodes, held, crumbHost, HttpError } = d;
-	const fallback: Mode = nodes.isolated ? "isolated" : "normal";
 
 	/** The node an app or a crumb is on. */
 	function nodeOf(row: { node?: string } | null | undefined): CelldNode {
 		if ((row?.node ?? "normal") === "normal") return nodes.normal;
 		if (nodes.isolated) return nodes.isolated;
-		throw new HttpError(503, "this app runs isolated, and the node for isolated apps is switched off here");
+		throw new HttpError(503, "this app runs extra secure, and that part of this Hamstr is switched off");
 	}
-	/** The mode an install or a move asks for; without one, the default. */
+	/** The mode an install or a move asks for; normal without one. */
 	function wanted(mode: unknown): Mode {
-		if (mode === undefined) return fallback;
+		if (mode === undefined) return "normal";
 		if (!MODES.includes(mode as Mode)) throw new HttpError(400, "the mode is normal or isolated");
-		if (mode === "isolated" && !nodes.isolated) throw new HttpError(409, "this Hamstr has no node for isolated apps");
+		if (mode === "isolated" && !nodes.isolated) throw new HttpError(409, "extra secure mode is switched off on this Hamstr");
 		return mode as Mode;
 	}
 	const elsewhere = (app: any): any[] => db.prepare("SELECT * FROM crumbs WHERE slug = ? AND node != ?").all(app.slug, app.node);

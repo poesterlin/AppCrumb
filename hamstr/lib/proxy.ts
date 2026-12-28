@@ -219,7 +219,7 @@ export async function crumbRequest(event: any, crumbId: string): Promise<Respons
 	try {
 		node = core.nodeOf(crumb);
 	} catch {
-		return crumbNotice(core, 503, crumb, "This app runs isolated, and that part of this Hamstr is switched off.", shellOrigin);
+		return crumbNotice(core, 503, crumb, "This app runs extra secure, and that part of this Hamstr is switched off.", shellOrigin);
 	}
 	const app = core.q.app.get(crumb.slug);
 	const egress: string[] = app ? (core.manifestOf(app).egress ?? []) : [];

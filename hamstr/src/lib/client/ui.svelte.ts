@@ -6,7 +6,7 @@ export * from "@hamstr/ui/state.svelte.ts";
 export const uninstallState = $state({ app: null });
 export const askUninstall = (app) => (uninstallState.app = app);
 
-// Where an app runs (normal or isolated). The layout's dialog asks and moves it.
+// Where an app runs (normal or extra secure). The layout's dialog asks and moves it.
 export const modeState = $state({ app: null });
 export const askMode = (app) => (modeState.app = app);
 
