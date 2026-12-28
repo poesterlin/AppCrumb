@@ -9,7 +9,8 @@ name: test
 #                npm package run from an empty directory), Hamstr end to end
 #   names        names server + agent + Pebble (Let's Encrypt's test CA)
 #   appliance    the one-container image: Hamstr, a crumb and a site end to end,
-#                restarts; HTTPS with the names agent against Pebble
+#                restarts; HTTPS with the names agent against Pebble;
+#                separation between its services (amd64 and arm64)
 #   images       store and Hamstr images build (never pushed)
 
 on:
@@ -118,7 +119,12 @@ jobs:
         run: names/agent/test/e2e.sh
 
   appliance:
-    runs-on: ubuntu-latest
+    # Both architectures it ships for: limiting connections uses system calls directly.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
