@@ -139,6 +139,8 @@ jobs:
         run: node appliance/test/e2e.ts
       - name: HTTPS with the names agent and Pebble
         run: appliance/test/tls.sh
+      - name: Separation between the services, updating from one user and back
+        run: appliance/test/users.sh
 
   images:
     runs-on: ubuntu-latest

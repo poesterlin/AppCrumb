@@ -3,12 +3,16 @@
 # agent's first certificate, then Hamstr and Caddy. If any of them exits, the
 # rest are stopped and the container exits, so the restart policy (Docker,
 # Home Assistant's watchdog) restarts it as a whole.
+#
+# With SEPARATE_USERS=1 (run.sh) this runs as root and starts each service as its
+# own user, with only the environment it needs (users.sh).
 set -euo pipefail
-log() { echo "appliance: $*" >&2; }
+. /app/users.sh
 . /app/ports.env
 umask 077
-echo $$ > /tmp/supervisor.pid
-mkdir -p /data/s3 /data/celld /data/hamstr /data/caddy
+: "${SEPARATE_USERS:=0}"
+make_run_dir
+[ "$SEPARATE_USERS" = 1 ] || mkdir -p /data/s3 /data/celld /data/hamstr /data/tailscale /data/caddy
 
 # First start: generate every secret; later starts reuse them.
 if [ ! -s /data/secrets.env ]; then
@@ -66,19 +70,23 @@ stop() {
 	done
 }
 trap 'stop; exit 0' TERM INT
-# cert-changed.sh: a new hostname needs a fresh start (non-zero, so it restarts).
-trap 'stop; exit 75' USR1
 
-ROOT_ACCESS_KEY_ID=$S3_ACCESS_KEY ROOT_SECRET_ACCESS_KEY=$S3_SECRET_KEY VGW_FSYNC="${S3_FSYNC:-true}" \
-	versitygw --quiet --port "127.0.0.1:$S3_PORT" posix /data/s3 &
+(
+	export ROOT_ACCESS_KEY_ID=$S3_ACCESS_KEY ROOT_SECRET_ACCESS_KEY=$S3_SECRET_KEY VGW_FSYNC="${S3_FSYNC:-true}"
+	keep_env 'ROOT_ACCESS_KEY_ID|ROOT_SECRET_ACCESS_KEY|VGW_.*'
+	exec_as s3 versitygw --quiet --port "127.0.0.1:$S3_PORT" posix /data/s3
+) &
 pid_s3=$!; pids+=("$pid_s3")
 
 # --- Certificate (TLS_MODE names / domain) ------------------------------------
 # The names agent registers (names) or uses DOMAIN at DNS_PROVIDER (domain) and
-# gets a wildcard certificate by DNS-01. It sees none of the secrets above.
+# gets a wildcard certificate by DNS-01. It sees none of the secrets above; it
+# keeps the rest, since every DNS provider has its own variables.
+# Replaces the shell it runs in: call it in a subshell.
 agent() {
-	env -u S3_ACCESS_KEY -u S3_SECRET_KEY -u ADMIN_TOKEN -u READ_TOKEN -u PROXY_TOKEN -u HAMSTR_SECRET -u AUTH_KEY \
-		HAMSTR_DATA=/data LEGO_BIN=lego node /app/names/agent.ts "$@"
+	unset S3_ACCESS_KEY S3_SECRET_KEY ADMIN_TOKEN READ_TOKEN PROXY_TOKEN HAMSTR_SECRET AUTH_KEY OIDC_CLIENT_SECRET
+	export HAMSTR_DATA=/data LEGO_BIN=lego TLS_GROUP_READ=$SEPARATE_USERS
+	exec_as names node /app/names/agent.ts "$@"
 }
 if [ "$TLS_MODE" != off ]; then
 	# The address the name points at. Unset: this host's Tailscale address,
@@ -96,7 +104,7 @@ if [ "$TLS_MODE" != off ]; then
 	# a box that boots before its network comes up gets there eventually.
 	delay=10
 	until [ -s /data/tls/cert.pem ]; do
-		agent once && break
+		(agent once) && break
 		log "no certificate yet; retrying in $delay s"
 		sleep "$delay" & wait $!
 		delay=$(( delay < 300 ? delay * 2 : 300 ))
@@ -119,16 +127,19 @@ case "$HAMSTR_HOST" in "$ADMIN_HOST") log "HAMSTR_HOST must not be $ADMIN_HOST";
 
 # --- celld node -------------------------------------------------------------
 # celld's info log is a few lines a second of routine; CELLD_LOG=info for them.
-RUST_LOG="${CELLD_LOG:-warn}" \
-CELLD_BUCKET=s3://celld S3_ENDPOINT="http://127.0.0.1:$S3_PORT" AWS_REGION=us-east-1 \
-	CELLD_LISTEN="127.0.0.1:$CELLD_PORT" CELLD_INTERNAL_LISTEN="127.0.0.1:$CELLD_INTERNAL_PORT" \
-	AWS_ACCESS_KEY_ID=$S3_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$S3_SECRET_KEY \
-	AUTH_URL="${AUTH_URL:-$HAMSTR_SCHEME://$HAMSTR_HOST/auth}" \
-	SITE_MAX_INFLIGHT="${SITE_MAX_INFLIGHT:-128}" SITE_MAX_OBJECTS="${SITE_MAX_OBJECTS:-1000}" \
-	SITE_MAX_SUBREQUESTS="${SITE_MAX_SUBREQUESTS:-1000}" \
-	CELLD_LTX_RETENTION_SECS="${CELLD_LTX_RETENTION_SECS:-3600}" \
-	CELLD_V8_HEAP_LIMIT_MB="${CELLD_V8_HEAP_LIMIT_MB:-256}" \
-	/app/entrypoint.sh &
+(
+	export RUST_LOG="${CELLD_LOG:-warn}" \
+		CELLD_BUCKET=s3://celld S3_ENDPOINT="http://127.0.0.1:$S3_PORT" AWS_REGION=us-east-1 \
+		CELLD_LISTEN="127.0.0.1:$CELLD_PORT" CELLD_INTERNAL_LISTEN="127.0.0.1:$CELLD_INTERNAL_PORT" \
+		AWS_ACCESS_KEY_ID=$S3_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$S3_SECRET_KEY \
+		AUTH_URL="${AUTH_URL:-$HAMSTR_SCHEME://$HAMSTR_HOST/auth}" \
+		SITE_MAX_INFLIGHT="${SITE_MAX_INFLIGHT:-128}" SITE_MAX_OBJECTS="${SITE_MAX_OBJECTS:-1000}" \
+		SITE_MAX_SUBREQUESTS="${SITE_MAX_SUBREQUESTS:-1000}" \
+		CELLD_LTX_RETENTION_SECS="${CELLD_LTX_RETENTION_SECS:-3600}" \
+		CELLD_V8_HEAP_LIMIT_MB="${CELLD_V8_HEAP_LIMIT_MB:-256}"
+	keep_env 'RUST_.*|CELLD_.*|SITE_.*|S3_ENDPOINT|AWS_.*|ADMIN_(HOST|TOKEN)|READ_TOKEN|PROXY_(TOKEN|SITE_PREFIX)|AUTH_(URL|KEY)'
+	exec_as celld /app/entrypoint.sh
+) &
 pid_celld=$!; pids+=("$pid_celld")
 
 until curl -fsS -o /dev/null "http://127.0.0.1:$CELLD_PORT/.well-known/celld/health" 2>/dev/null; do
@@ -144,35 +155,39 @@ log "celld is up"
 # Its state (the machine's key, certificates) lives in /data/tailscale.
 TAILSCALE_SOCKET=
 if [ "$HAMSTR_AUTH" = none ] && [ "${HAMSTR_TAILSCALE:-on}" != off ]; then
-	mkdir -p /data/tailscale
-	TAILSCALE_SOCKET=/tmp/tailscaled.sock
-	tailscaled --tun=userspace-networking --statedir=/data/tailscale --socket="$TAILSCALE_SOCKET" \
-		--port=0 --no-logs-no-support --verbose="${TAILSCALE_VERBOSE:--1}" &
+	# As Hamstr's user: tailscaled takes orders only from its own user (or root).
+	TAILSCALE_SOCKET=$RUN_DIR/hamstr/tailscaled.sock
+	(
+		keep_env 'TS_.*'
+		exec_as hamstr tailscaled --tun=userspace-networking --statedir=/data/tailscale --socket="$TAILSCALE_SOCKET" \
+			--port=0 --no-logs-no-support --verbose="${TAILSCALE_VERBOSE:--1}"
+	) &
 	pid_tailscaled=$!; pids+=("$pid_tailscaled")
 fi
 
 # --- Hamstr, Caddy, renewals ------------------------------------------------------
-(cd /app && PORT=$HAMSTR_PORT HOST=127.0.0.1 HAMSTR_DATA=/data/hamstr \
-	HAMSTR_TAILSCALE_SOCKET="$TAILSCALE_SOCKET" \
-	CELLD_ADMIN_API="http://127.0.0.1:$CELLD_PORT" \
-	exec node hamstr/server.ts) &
+(
+	cd /app
+	export PORT=$HAMSTR_PORT HOST=127.0.0.1 HAMSTR_DATA=/data/hamstr \
+		HAMSTR_TAILSCALE_SOCKET="$TAILSCALE_SOCKET" \
+		CELLD_ADMIN_API="http://127.0.0.1:$CELLD_PORT"
+	keep_env 'HAMSTR_.*|OIDC_.*|ADMIN_(HOST|TOKEN)|PROXY_TOKEN|AUTH_KEY|CELLD_(ADMIN|SITES)_API|PORT|HOST|ORIGIN|(PROTOCOL|HOST|PORT|ADDRESS)_HEADER|XFF_DEPTH|BODY_SIZE_LIMIT|(SHUTDOWN|IDLE)_TIMEOUT'
+	exec_as hamstr node hamstr/server.ts
+) &
 pid_hamstr=$!; pids+=("$pid_hamstr")
 
-node /app/panel.mjs /tmp/panel
 # What the Caddyfiles read, also for cert-changed.sh's reload.
 printf 'export ADMIN_HOST=%q HAMSTR_HOST=%q HAMSTR_CRUMB_DOMAIN=%q TLS_HOSTNAME=%q\n' \
-	"$ADMIN_HOST" "$HAMSTR_HOST" "$HAMSTR_CRUMB_DOMAIN" "${TLS_HOSTNAME:-}" > /tmp/caddy.env
-if [ "$HAMSTR_AUTH" = none ]; then
-	caddy run --config /app/caddy/home.caddy --adapter caddyfile &
-elif [ "$TLS_MODE" = off ]; then
-	caddy run --config /app/caddy/http.caddy --adapter caddyfile &
-else
-	caddy run --config /app/caddy/tls.caddy --adapter caddyfile &
-fi
+	"$ADMIN_HOST" "$HAMSTR_HOST" "$HAMSTR_CRUMB_DOMAIN" "${TLS_HOSTNAME:-}" > "$RUN_DIR/caddy.env"
+chmod 644 "$RUN_DIR/caddy.env"
+if [ "$HAMSTR_AUTH" = none ]; then caddyfile=home; elif [ "$TLS_MODE" = off ]; then caddyfile=http; else caddyfile=tls; fi
+caddy_env='ADMIN_HOST|HAMSTR_(HOST|CRUMB_DOMAIN|AUTH|PORT)|TLS_HOSTNAME|(HTTP|HTTPS|CELLD|HEALTH|INGRESS)_PORT|RUN_DIR'
+(keep_env "$caddy_env"; exec_as caddy node /app/panel.mjs "$RUN_DIR/caddy/panel")
+(keep_env "$caddy_env"; exec_as caddy caddy run --config "/app/caddy/$caddyfile.caddy" --adapter caddyfile) &
 pid_caddy=$!; pids+=("$pid_caddy")
 
 if [ "$TLS_MODE" != off ]; then
-	ON_CERT_CHANGE=/app/cert-changed.sh agent run &
+	(export ON_CERT_CHANGE=/app/cert-changed.sh; agent run) &
 	pid_agent=$!; pids+=("$pid_agent")
 fi
 

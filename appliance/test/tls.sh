@@ -64,9 +64,11 @@ healthy() {
 echo "== fresh start: register, certificate, then serve ($(healthy) s to healthy)"
 HOST=$(docker exec "$RUN" cat /data/tls/hostname)
 echo "hostname: $HOST"
-[ "$(docker exec "$RUN" sh -c 'for p in /proc/[0-9]*; do tr "\\0" " " < $p/cmdline 2>/dev/null | grep -q "^celld " && stat -c %u $p; done' | sort -u)" = 10001 ] \
-	|| fail "celld does not run as uid 10001"
-echo "options.json read, root-owned /data taken over, services run as uid 10001"
+uid_of() { docker exec "$RUN" sh -c 'for p in /proc/[0-9]*; do tr "\\0" " " < $p/cmdline 2>/dev/null | grep -q "$1" && stat -c %U $p; done' sh "$1" | sort -u; }
+[ "$(uid_of '^celld ') $(uid_of '^node /app/names/agent.ts') $(uid_of '^caddy run')" = "celld names caddy" ] \
+	|| fail "services do not run as their own users"
+docker exec -u celld "$RUN" cat /data/tls/key.pem >/dev/null 2>&1 && fail "celld can read the certificate's key"
+echo "options.json read, root-owned /data taken over, services run as their own users"
 
 # Pebble signs with a root it makes at start; trust exactly that one.
 docker exec "$RUN-server" wget -q --no-check-certificate -O - https://127.0.0.1:15000/roots/0 > "$WORK/root.pem"
@@ -92,12 +94,12 @@ code=$(c --resolve admin.internal:8443:127.0.0.1 https://admin.internal:8443/__a
 echo "admin.internal through the front door: refused ($code)"
 
 echo "== renewal: the agent's hook reloads Caddy"
-docker exec -u 10001 "$RUN" /app/cert-changed.sh 2>/dev/null || fail "reload"
+docker exec -u names "$RUN" /app/cert-changed.sh 2>/dev/null || fail "reload"
 [ "$(c $(resolve "$HOST") "https://$HOST:8443/api/health")" = 200 ] || fail "after reload"
 echo "reloaded, still serving"
 
 echo "== new hostname: release the name; the next refresh registers a new one and restarts"
-docker exec -u 10001 -e HAMSTR_DATA=/data -e NAME_SERVICE_URL=http://127.0.0.1:9080 -e ALLOW_INSECURE_SERVICE=1 "$RUN" node /app/names/agent.ts release
+docker exec -u names -e HAMSTR_DATA=/data -e NAME_SERVICE_URL=http://127.0.0.1:9080 -e ALLOW_INSECURE_SERVICE=1 "$RUN" node /app/names/agent.ts release
 docker restart -t 60 "$RUN" >/dev/null
 t0=$SECONDS
 until [ "$(docker inspect -f '{{.RestartCount}}' "$RUN")" -ge 1 ]; do

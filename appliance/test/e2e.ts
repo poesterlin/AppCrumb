@@ -28,6 +28,19 @@ const forward = (from, to, bind = GW) => new Promise<any>((r) => { const s = cre
 const ms = (t) => `${Math.round(performance.now() - t)} ms`;
 const waitHealthy = async (name = NAME) => { const t = performance.now(); for (;;) { const s = sh("docker", ["inspect", "-f", "{{.State.Health.Status}}", name]).trim(); if (s === "healthy") return ms(t); if (performance.now() - t > 180000) throw new Error(`not healthy: ${s}\n${sh("docker", ["logs", "--tail", "40", name])}`); await new Promise((r) => setTimeout(r, 500)); } };
 
+// A dropped connection says nothing by itself: name the request and show what the containers were doing.
+const request = Browser.prototype.request;
+Browser.prototype.request = async function (method, path, options) {
+	const t = performance.now();
+	try {
+		return await request.call(this, method, path, options);
+	} catch (err) {
+		console.log(`${method} ${path} on port ${this.port} failed after ${ms(t)}: ${err.message}`);
+		for (const name of [NAME, HOME]) try { console.log(name, sh("sh", ["-c", `docker inspect -f '{{json .State}} {{json .NetworkSettings.Networks}}' ${name}; docker logs --timestamps --tail 25 ${name} 2>&1`])); } catch {}
+		throw err;
+	}
+};
+
 const idp = await mockIdp();
 const idpFwd = await forward(18091, Number(new URL(idp.issuer).port));
 const idpLocal = await forward(18091, Number(new URL(idp.issuer).port), "127.0.0.1");

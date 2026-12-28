@@ -3,7 +3,7 @@
 http://:{$INGRESS_PORT} {
 	@ingress remote_ip 172.30.32.2 127.0.0.1
 	handle @ingress {
-		root * /tmp/panel
+		root * {$RUN_DIR}/caddy/panel
 		file_server
 	}
 	respond 403

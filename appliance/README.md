@@ -37,9 +37,8 @@ docker run -d --name hamstr --init --restart unless-stopped --stop-timeout 60 \
 
 Give `docker stop` 60 s (`--stop-timeout 60`): celld drains for about 15 s.
 
-The container starts as root only to take over `/data` if someone else owns
-it (Home Assistant), then runs everything as uid 10001 (`run.sh`). With
-`--user 10001` it skips that step.
+The container starts as root, and only its supervisor stays root: each service
+runs as a user of its own ([below](#users)).
 
 ### Home Assistant
 
@@ -69,6 +68,7 @@ Release: tag `vX.Y.Z`, then set `version` in `ha-addon/config.yaml` to it.
 | `HAMSTR_SCHEME` | `https` | `http` only for tests |
 | `OIDC_NAME`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | The first sign-in provider (afterwards: Settings → Sign-in). The issuer must be HTTPS. Redirect URI: `https://<HAMSTR_HOST>/auth/callback/<name in lowercase>` |
 | `HAMSTR_STORE`, `HAMSTR_STORE_PUBLIC` | `https://appcrumb.store` | Seeds the first AppCrumb URL; Settings → Stores manages the list after that |
+| `HAMSTR_SINGLE_USER` | `0` | `1`: every service runs as uid 10001, without separation ([below](#users)) |
 | `SITE_*`, `CELLD_V8_HEAP_LIMIT_MB`, `CELLD_LTX_RETENTION_SECS`, `S3_FSYNC` | as in the compose stack | See `.env.example` in the project root |
 
 With TLS, the install's name is the shell (`https://k3x9.hamstr.app`), crumbs
@@ -144,12 +144,41 @@ node tools/pack.ts sites/example /tmp/bundle
 tar -C /tmp/bundle -cf - . | docker exec -i hamstr /app/with-env /app/push.sh blog.k3x9.hamstr.app
 ```
 
+## Users
+
+| User (uid) | Runs | Owns |
+| --- | --- | --- |
+| root | the supervisor (`start.sh`) | `/data`, `secrets.env`, `options.json` |
+| `celld` (10001) | celld, so the apps' code | `celld/` |
+| `s3` (10002) | VersityGW | `s3/` |
+| `hamstr` (10003) | Hamstr, tailscaled | `hamstr/`, `tailscale/` |
+| `names` (10004) | the names agent, lego | `names/`, `tls/` (Caddy may read it) |
+| `caddy` (10005) | Caddy | `caddy/` |
+
+Each service gets only the environment it needs (`keep_env` in `users.sh`), so
+code that breaks out of celld cannot read Hamstr's accounts and secret, the
+sign-in and DNS provider's credentials, Tailscale's state, or the certificate's
+key. What it still reaches:
+
+- every app's code and data: celld holds the bucket's keys, and all apps share
+  one celld;
+- the network, including Hamstr's and the other services' loopback ports. In
+  home mode anyone who reaches Hamstr is the owner, so that includes such code;
+- the shared kernel, memory and disk.
+
+The first start after an update from an image with one user hands the files over
+(once; it can be interrupted). An older image takes them back, so going back a
+version works. Everything runs as uid 10001, as before the split, with
+`--user 10001`, with `HAMSTR_SINGLE_USER=1`, when a capability is missing
+(`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, `SETUID`; all are in
+Docker's and Home Assistant's defaults), or when `/data` does not accept file
+owners (some network storage). The log then says "no separation between them".
+
 ## Compared with the compose stack
 
 - No dashboard: Hamstr is the UI.
-- No separation between the services: they share one user and one memory
-  limit. In the compose stack the dashboard only reads the bucket and each
-  service has its own limits. Hamstr already holds `ADMIN_TOKEN` in both.
+- The services share one container: one memory limit, one network. In the compose
+  stack each has its own. Hamstr holds `ADMIN_TOKEN` in both.
 - If one process fails, everything restarts (about 20 s, most of it celld's
   drain).
 
@@ -159,7 +188,8 @@ tar -C /tmp/bundle -cf - . | docker exec -i hamstr /app/with-env /app/push.sh bl
 docker build -f appliance/Dockerfile -t celld-appliance .
 node appliance/test/e2e.ts      # sign-in, app install, crumb, site deploy, restarts (TLS_MODE=off)
 appliance/test/tls.sh           # HTTPS with the names agent and Pebble, configured like Home Assistant
+appliance/test/users.sh         # who can read what; updating from one user and going back
 ```
 
-Both run in CI (`.github/workflows/test.yml`, job `appliance`), and clean up
+They can run at the same time. All run in CI (`.github/workflows/test.yml`, job `appliance`), and clean up
 after themselves.

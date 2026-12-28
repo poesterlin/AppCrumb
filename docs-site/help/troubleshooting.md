@@ -117,8 +117,11 @@ backup and start a new install.
 
 ## Permissions
 
-The appliance starts as root only to `chown` `/data` to uid `10001`, then drops privileges. If you run it with
-`user: "10001:10001"` against a bind mount, the path must already be owned by `10001`:
+The appliance starts as root to give each service's folder in `/data` to that service's own user (uids `10001` to
+`10005`); only its supervisor stays root. If the log says `no separation between them`, the storage or the container's
+settings do not allow that, and everything runs as uid `10001` instead.
+
+With `user: "10001:10001"` there is no separation either, and the path must already be owned by `10001`:
 
 ```sh
 sudo chown -R 10001:10001 /srv/hamstr

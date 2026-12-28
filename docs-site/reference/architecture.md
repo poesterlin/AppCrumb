@@ -16,8 +16,8 @@
                        VersityGW :47170 (S3 on /data/s3)
 ```
 
-Everything except Caddy listens on loopback. `run.sh` hands `/data` to uid `10001` and drops root, `start.sh` starts the
-processes in order and stops them in reverse, and the first process to exit takes the container down.
+Everything except Caddy listens on loopback. `run.sh` gives each service's folder in `/data` to that service's own
+user, `start.sh` starts the processes as those users in order and stops them in reverse, and the first process to exit takes the container down.
 
 ## Components
 
@@ -83,7 +83,7 @@ a proven boundary against deliberately hostile code; that is a goal, not a curre
 | | Appliance | Compose stack |
 | --- | --- | --- |
 | Image | one, from GHCR | built from source |
-| Processes | one user, one memory limit | one service per part, each with limits |
+| Processes | a user per service, one memory limit | one service per part, each with limits |
 | Ingress | Caddy inside, 8000/8443 | Traefik on `traefik_web` |
 | Dashboard | no | read-only, basic auth |
 | Store | no (point at one) | optional profile, with Postgres and moderation |

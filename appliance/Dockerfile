@@ -43,6 +43,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin celld \
+ && for u in s3:10002 hamstr:10003 names:10004 caddy:10005; do \
+      useradd --uid "${u#*:}" --user-group --no-create-home --shell /usr/sbin/nologin "${u%:*}" || exit 1; done \
  && install -d -o celld -g celld -m 700 /data
 COPY --from=s3 /usr/local/bin/versitygw /usr/local/bin/versitygw
 COPY --from=caddy /usr/bin/caddy /usr/local/bin/caddy
@@ -57,14 +59,14 @@ COPY names/agent/agent.ts names/agent/package.json /app/names/
 COPY router /app/router
 COPY --chmod=755 node/entrypoint.sh node/push.sh node/admin.sh /app/
 COPY --chmod=755 appliance/run.sh appliance/start.sh appliance/with-env appliance/cert-changed.sh appliance/health.sh /app/
-COPY appliance/ha-options.mjs appliance/panel.mjs appliance/ports.env /app/
+COPY appliance/ha-options.mjs appliance/panel.mjs appliance/ports.env appliance/users.sh /app/
 COPY appliance/caddy /app/caddy
 ENV CELLD_ESBUILD=/usr/local/bin/esbuild \
     CELLD_WATCH=/data/celld \
     HOME=/tmp \
     NODE_ENV=production
-# Starts as root only to take over a root-owned /data (Home Assistant), then
-# runs everything as celld (run.sh). `--user 10001` skips that step.
+# Starts as root to give each service its own user and files (run.sh, users.sh);
+# only the supervisor stays root. With `--user 10001` they all share that uid.
 VOLUME /data
 # 8000 HTTP (redirects to HTTPS when TLS_MODE is set), 8443 HTTPS; in home
 # mode also a port per crumb (HAMSTR_CRUMB_PORTS, default 20000-20999).

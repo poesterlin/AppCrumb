@@ -19,7 +19,8 @@ The appliance is what this manual is mostly about. It is small enough for a Rasp
 Caddy is inside and only two ports are published.
 
 ::: tip One process tree
-Everything in the appliance runs as uid `10001` after the entrypoint fixes ownership of `/data`. If any process dies,
+Each service in the appliance runs as its own user, so an app that breaks out of celld cannot read the other services'
+files or secrets ([details](/reference/security)). If any process dies,
 the container exits and Docker (or Home Assistant's watchdog) restarts the whole thing — about 20 seconds, most of
 it celld draining.
 :::

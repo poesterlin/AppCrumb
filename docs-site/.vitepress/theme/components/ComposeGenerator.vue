@@ -401,7 +401,7 @@ onMounted(() => {
 				</div>
 				<label class="check">
 					<input v-model="o.user10001" type="checkbox" />
-					<span>Start as user 10001 (the folder must already belong to it)</span>
+					<span>Start as user 10001 (less isolation; the folder must already belong to it)</span>
 				</label>
 				<label class="check">
 					<input v-model="o.watchtower" type="checkbox" />

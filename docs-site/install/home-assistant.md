@@ -69,8 +69,8 @@ minute.
 
 ::: warning USB and network storage
 The add-on's data lives in Home Assistant's add-on data folder and is included in Home Assistant backups. If you move
-it to network storage, make sure the folder is writable by uid `10001`; the entrypoint fixes ownership only when it
-starts as root.
+it to storage that does not keep file owners, make sure the folder is writable by uid `10001`. Hamstr's services then
+share that user instead of each having their own.
 :::
 
 ## Updating

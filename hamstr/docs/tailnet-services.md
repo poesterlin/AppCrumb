@@ -14,8 +14,8 @@ The first request to a new name waits for its certificate (about 30-40 s).
 
 ### Built in (appliance)
 
-The appliance runs `tailscaled --tun=userspace-networking` as its unprivileged
-user (socket `/tmp/tailscaled.sock`, state `/data/tailscale`, log upload off),
+The appliance runs `tailscaled --tun=userspace-networking` as Hamstr's
+user (socket `/tmp/appliance/hamstr/tailscaled.sock`, state `/data/tailscale`, log upload off),
 logged out until an admin connects. Hamstr gets the socket as
 `HAMSTR_TAILSCALE_SOCKET`; without it the option is shown as unavailable.
 On Connect it checks the OAuth client's scopes (`auth_keys`, `services`), logs

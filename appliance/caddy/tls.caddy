@@ -1,8 +1,8 @@
 # TLS_MODE=names or domain: HTTPS on HTTPS_PORT with the wildcard certificate
 # the names agent keeps in /data/tls; HTTP_PORT redirects to it. The admin API is a
-# socket in /tmp, only for `caddy reload` after a renewal (cert-changed.sh).
+# socket only the names agent can open, for cert-changed.sh.
 {
-	admin unix//tmp/caddy-admin.sock
+	admin "unix/{$RUN_DIR}/caddy-admin/admin.sock|0660"
 	persist_config off
 	storage file_system /data/caddy
 	http_port {$HTTP_PORT}

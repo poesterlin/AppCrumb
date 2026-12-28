@@ -19,7 +19,7 @@
 // `once`, and `release` (give the hostname back to the service).
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -31,13 +31,17 @@ const STATE_FILE = join(STATE_DIR, "state.json");
 const TLS_DIR = join(DATA, "tls");
 const LEGO = env.LEGO_BIN || "lego";
 const CERT_NAME = "hamstr";
+// TLS_GROUP_READ=1: the directory's group may read them, for a server that runs
+// as another user (the appliance's Caddy).
+const TLS_FILE_MODE = env.TLS_GROUP_READ === "1" ? 0o640 : 0o600;
 const MODE = env.HOSTNAME_MODE || "service";
 
 const log = (msg) => console.log(`names-agent: ${msg}`);
 
-function writePrivate(path, data) {
+function writePrivate(path, data, mode = 0o600) {
 	const tmp = `${path}.tmp`;
 	writeFileSync(tmp, data, { mode: 0o600 });
+	if (mode !== 0o600) chmodSync(tmp, mode); // whatever the umask is
 	renameSync(tmp, path);
 }
 
@@ -158,9 +162,9 @@ function publish(hostname) {
 		readFileSync(join(TLS_DIR, "hostname"), "utf8").trim() === hostname;
 	if (unchanged) return false;
 	// Key first: a reader that sees the new certificate must find its key.
-	writePrivate(join(TLS_DIR, "key.pem"), key);
-	writePrivate(join(TLS_DIR, "cert.pem"), cert);
-	writePrivate(join(TLS_DIR, "hostname"), `${hostname}\n`);
+	writePrivate(join(TLS_DIR, "key.pem"), key, TLS_FILE_MODE);
+	writePrivate(join(TLS_DIR, "cert.pem"), cert, TLS_FILE_MODE);
+	writePrivate(join(TLS_DIR, "hostname"), `${hostname}\n`, TLS_FILE_MODE);
 	return true;
 }
 

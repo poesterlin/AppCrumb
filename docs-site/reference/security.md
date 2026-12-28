@@ -89,8 +89,11 @@ Be explicit with yourself about these:
   writes within its object quota. Limits bound the damage; they do not eliminate it.
 - **Moderation is distribution control, not containment.** The official store checks, reviews and can remove releases.
   It never executes code and cannot reach your node. A self-hosted store may run with review off.
-- **The host is trusted.** The container runs as one non-root user with no capabilities added, but a kernel or Docker
-  escape is outside this model.
+- **The host is trusted.** Each service runs as its own non-root user; only the small supervisor is root inside
+  the container. A kernel or Docker escape is outside this model.
+- **Breaking out of celld exposes every app, not the rest.** In the appliance, celld's user cannot read Hamstr's
+  accounts, your sign-in and DNS credentials, or the certificate's key. It can read all apps' data and use the network.
+  In [home mode](/install/home-mode) that includes Hamstr itself, which treats everyone as the owner.
 
 ## Moderation on the official store
 
