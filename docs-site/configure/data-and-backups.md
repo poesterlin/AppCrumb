@@ -6,13 +6,14 @@ Everything Hamstr knows is in one directory: `/data` in the container.
 /data
 ├── s3/           the bucket: every site's code, assets and Durable Object data
 ├── celld/        celld's local working copy (rebuildable from the bucket)
+├── s3-isolated/, celld-isolated/   the same again, for isolated apps
 ├── hamstr/       accounts, people, crumbs, the shell's database
 ├── tls/          certificate, key and hostname
 ├── names/        names-service registration and token
 └── secrets.env   generated on first start
 ```
 
-`secrets.env` holds the S3 access key, the admin token, the Hamstr secret and the auth key. **The bucket only opens
+`secrets.env` holds the S3 access keys, the admin tokens, the Hamstr secret and the auth key. **The buckets only open
 with it.** A backup without `secrets.env` cannot be restored into a working install.
 
 ## Where it lives
@@ -22,7 +23,7 @@ with it.** A backup without `secrets.env` cannot be restored into a working inst
 | Generator, *Docker volume* | the named volume `<container>-data`, e.g. `hamstr-data` |
 | Generator, *bind mount* | the host path you chose, e.g. `/srv/hamstr` |
 | Home Assistant | the add-on's data folder, included in Home Assistant backups |
-| Compose stack | the volume `celld-sites_s3-data` (and `hamstr-data`, `store-*` for the profiles) |
+| Compose stack | the volume `celld-sites_s3-data` (and `hamstr-data`, `s3-isolated-data`, `store-*` for the profiles) |
 
 ## Back up the whole install
 

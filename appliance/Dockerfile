@@ -43,7 +43,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin celld \
- && for u in s3:10002 hamstr:10003 names:10004 caddy:10005; do \
+ && for u in s3:10002 hamstr:10003 names:10004 caddy:10005 s3_isolated:10006 celld_isolated:10007; do \
       useradd --uid "${u#*:}" --user-group --no-create-home --shell /usr/sbin/nologin "${u%:*}" || exit 1; done \
  && install -d -o celld -g celld -m 700 /data
 COPY --from=s3 /usr/local/bin/versitygw /usr/local/bin/versitygw
@@ -59,7 +59,7 @@ COPY names/agent/agent.ts names/agent/package.json /app/names/
 COPY router /app/router
 COPY --chmod=755 node/entrypoint.sh node/push.sh node/admin.sh /app/
 COPY --chmod=755 appliance/run.sh appliance/start.sh appliance/with-env appliance/cert-changed.sh appliance/health.sh /app/
-COPY appliance/ha-options.mjs appliance/panel.mjs appliance/ports.env appliance/users.sh /app/
+COPY appliance/ha-options.mjs appliance/panel.mjs appliance/ports.env appliance/users.sh appliance/connect-only.pl /app/
 COPY appliance/caddy /app/caddy
 ENV CELLD_ESBUILD=/usr/local/bin/esbuild \
     CELLD_WATCH=/data/celld \

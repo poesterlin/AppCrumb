@@ -3,6 +3,8 @@
 #
 #   s3      VersityGW         /data/s3
 #   celld   the celld node    /data/celld       runs the apps' code
+#   s3_isolated, celld_isolated   the same again, for the apps that run isolated:
+#           /data/s3-isolated, /data/celld-isolated
 #   hamstr  Hamstr, tailscaled  /data/hamstr, /data/tailscale
 #   names   the names agent   /data/names, /data/tls (caddy may read tls)
 #   caddy   Caddy             /data/caddy
@@ -55,6 +57,8 @@ separate_data() {
 	done
 	own /data/s3 s3 s3 700
 	own /data/celld celld celld 700
+	own /data/s3-isolated s3_isolated s3_isolated 700
+	own /data/celld-isolated celld_isolated celld_isolated 700
 	own /data/hamstr hamstr hamstr 700
 	own /data/tailscale hamstr hamstr 700
 	own /data/names names names 700
@@ -70,7 +74,7 @@ make_run_dir() {
 	local user
 	rm -rf "$RUN_DIR"
 	mkdir -m 711 "$RUN_DIR"
-	for user in s3 celld hamstr names caddy; do
+	for user in s3 celld s3_isolated celld_isolated hamstr names caddy; do
 		mkdir -m 700 "$RUN_DIR/$user"
 		[ "$SEPARATE_USERS" != 1 ] || chown "$user:$user" "$RUN_DIR/$user"
 	done
@@ -91,6 +95,15 @@ keep_env() {
 		# shellcheck disable=SC2163 # the variable it names
 		[[ $name =~ ^($common|$1)$ ]] || export -n "$name"
 	done
+}
+
+# exec_connect_only <user> <ports> <command...>: exec_as, and only these TCP ports can
+# be connected to. Without LIMIT_CONNECTIONS=1 (the kernel can't): exec_as.
+exec_connect_only() {
+	local user=$1 ports=$2
+	shift 2
+	[ "$LIMIT_CONNECTIONS" = 1 ] || exec_as "$user" "$@"
+	exec_as "$user" perl /app/connect-only.pl "$ports" "$@"
 }
 
 # exec_as <user> <command...>: become that user for good and run the command.

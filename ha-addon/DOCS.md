@@ -28,6 +28,11 @@ Apps come from [AppCrumb](https://appcrumb.store). Fresh installs use that
 catalog automatically. To point at another store, open Hamstr → **Settings →
 Stores** (no add-on restart).
 
+A new app runs **isolated** unless you pick **Normal**: in a separate process
+with its own storage, away from the apps you trust. You can change it later in
+the app's menu under **Where it runs…**. The `isolated_apps` option turns the
+second process off (it takes about 30 MB of memory).
+
 ## Home mode
 
 The add-on starts in home mode (`auth: none`):

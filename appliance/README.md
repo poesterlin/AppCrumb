@@ -57,7 +57,7 @@ Release: tag `vX.Y.Z`, then set `version` in `ha-addon/config.yaml` to it.
 | `HAMSTR_AUTH` | `required` | `none`: home mode (below) |
 | `HAMSTR_CRUMB_PORTS` | `20000-20999` | Home mode: the ports crumbs get |
 | `HAMSTR_HOME_NAMES`, `HAMSTR_HOME_ADDRESS` | `off` | Home mode: `sslip.io` or `nip.io` gives each crumb a name instead of a port ([below](#home-mode)). The address is the box's IPv4, for when you open Hamstr by a name |
-| `HTTP_PORT`, `HTTPS_PORT` | `8000`, `8443` | The ports for browsers. Everything else is on loopback, ports 47101-47181, except the panel below |
+| `HTTP_PORT`, `HTTPS_PORT` | `8000`, `8443` | The ports for browsers. Everything else is on loopback, ports 47101-47281, except the panel below |
 | `CELLD_LOG` | `warn` | celld's log level (`RUST_LOG`); `info` adds its routine lines, several a second |
 | `TLS_MODE` | `off` | `off`: HTTP on :8000, for a proxy in front that terminates TLS. `names`: a name from a Hamstr names service (`NAME_SERVICE_URL`). `domain`: your own domain at a DNS provider |
 | `NAME_SERVICE_URL` | — | `names` mode: the names service ([names/README.md](../names/README.md)); a public one you trust, or one you host yourself |
@@ -68,6 +68,7 @@ Release: tag `vX.Y.Z`, then set `version` in `ha-addon/config.yaml` to it.
 | `HAMSTR_SCHEME` | `https` | `http` only for tests |
 | `OIDC_NAME`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | The first sign-in provider (afterwards: Settings → Sign-in). The issuer must be HTTPS. Redirect URI: `https://<HAMSTR_HOST>/auth/callback/<name in lowercase>` |
 | `HAMSTR_STORE`, `HAMSTR_STORE_PUBLIC` | `https://appcrumb.store` | Seeds the first AppCrumb URL; Settings → Stores manages the list after that |
+| `HAMSTR_ISOLATED_APPS` | `on` | `off`: no second store and node for the apps that run isolated ([below](#isolated-apps)) |
 | `HAMSTR_SINGLE_USER` | `0` | `1`: every service runs as uid 10001, without separation ([below](#users)) |
 | `SITE_*`, `CELLD_V8_HEAP_LIMIT_MB`, `CELLD_LTX_RETENTION_SECS`, `S3_FSYNC` | as in the compose stack | See `.env.example` in the project root |
 
@@ -154,16 +155,22 @@ tar -C /tmp/bundle -cf - . | docker exec -i hamstr /app/with-env /app/push.sh bl
 | `hamstr` (10003) | Hamstr, tailscaled | `hamstr/`, `tailscale/` |
 | `names` (10004) | the names agent, lego | `names/`, `tls/` (Caddy may read it) |
 | `caddy` (10005) | Caddy | `caddy/` |
+| `s3_isolated` (10006) | the isolated apps' VersityGW | `s3-isolated/` |
+| `celld_isolated` (10007) | the isolated apps' celld | `celld-isolated/` |
 
 Each service gets only the environment it needs (`keep_env` in `users.sh`), so
 code that breaks out of celld cannot read Hamstr's accounts and secret, the
 sign-in and DNS provider's credentials, Tailscale's state, or the certificate's
 key. What it still reaches:
 
-- every app's code and data: celld holds the bucket's keys, and all apps share
-  one celld;
-- the network, including Hamstr's and the other services' loopback ports. In
-  home mode anyone who reaches Hamstr is the owner, so that includes such code;
+- the code and data of every app on the same celld, which holds its bucket's keys;
+- ports 443 and 53 of anything the container reaches, plus its own store and
+  operator API. `connect-only.pl` closes every other port with Landlock, and the
+  ways around that (MPTCP, TCP Fast Open, io_uring) with a seccomp filter.
+  Landlock's network rules need Linux 6.7; without them (Home Assistant OS has no
+  Landlock) the log says so, and such code reaches the other services' loopback
+  ports. celld's operator API has no login, and in home mode anyone who reaches
+  Hamstr is the owner;
 - the shared kernel, memory and disk.
 
 The first start after an update from an image with one user hands the files over
@@ -173,6 +180,16 @@ version works. Everything runs as uid 10001, as before the split, with
 (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`, `SETUID`; all are in
 Docker's and Home Assistant's defaults), or when `/data` does not accept file
 owners (some network storage). The log then says "no separation between them".
+
+## Isolated apps
+
+The second VersityGW and celld run the apps an admin leaves on "Isolated" (the
+default for new apps; [hamstr/README.md](../hamstr/README.md#normal-and-isolated-apps)).
+They have users, keys and tokens of their own (`ISOLATED_*` in `secrets.env`,
+added to older installs on their first start) and no sign-in key, since they serve
+nothing but crumbs. They take about 30 MB when idle (measured 120 MB with, 91 MB
+without, for the whole container). `HAMSTR_ISOLATED_APPS=off` leaves them out; their
+data stays, and the isolated apps answer 503 until it is on again.
 
 ## Compared with the compose stack
 

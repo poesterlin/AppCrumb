@@ -28,10 +28,12 @@ panel_title: Hamstr
 options:
   auth: none
   tls_mode: "off"
+  isolated_apps: true
   env: []
 schema:
   auth: list(none|required)
   tls_mode: list(off|names|domain)
+  isolated_apps: bool?
   domain: str?
   dns_provider: str?
   env:

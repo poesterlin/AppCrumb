@@ -65,7 +65,8 @@ echo "== fresh start: register, certificate, then serve ($(healthy) s to healthy
 HOST=$(docker exec "$RUN" cat /data/tls/hostname)
 echo "hostname: $HOST"
 uid_of() { docker exec "$RUN" sh -c 'for p in /proc/[0-9]*; do tr "\\0" " " < $p/cmdline 2>/dev/null | grep -q "$1" && stat -c %U $p; done' sh "$1" | sort -u; }
-[ "$(uid_of '^celld ') $(uid_of '^node /app/names/agent.ts') $(uid_of '^caddy run')" = "celld names caddy" ] \
+[ "$(uid_of '^celld ') $(uid_of '^node /app/names/agent.ts') $(uid_of '^caddy run')" = "celld
+celld_isolated names caddy" ] \
 	|| fail "services do not run as their own users"
 docker exec -u celld "$RUN" cat /data/tls/key.pem >/dev/null 2>&1 && fail "celld can read the certificate's key"
 echo "options.json read, root-owned /data taken over, services run as their own users"

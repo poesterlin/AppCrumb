@@ -36,11 +36,12 @@ stop() {
 	[ "$(docker inspect -f '{{.State.ExitCode}}' "$C")" = 0 ] || fail "stop: exit code $(docker inspect -f '{{.State.ExitCode}}' "$C")"
 }
 users() { docker exec "$C" sh -c 'for p in /proc/[0-9]*; do c=$(tr "\0" " " < $p/cmdline 2>/dev/null) || continue; case "$c" in
-	"versitygw "*) n=s3 ;; "celld "*) n=celld ;; "node hamstr/"*) n=hamstr ;; "tailscaled "*) n=tailscaled ;; "caddy run"*) n=caddy ;; *) continue ;; esac
-	echo "$n=$(stat -c %U $p)"; done' | sort | xargs; }
-SPLIT="caddy=caddy celld=celld hamstr=hamstr s3=s3 tailscaled=hamstr"
-SHARED="caddy=celld celld=celld hamstr=celld s3=celld tailscaled=celld"
-secrets() { docker exec -u 0 "$C" sha256sum /data/secrets.env | cut -d' ' -f1; }
+	"versitygw "*:47270*) n=s3i ;; "celld "*:47280*) n=celldi ;; "versitygw "*) n=s3 ;; "celld "*) n=celld ;; "node hamstr/"*) n=hamstr ;; "tailscaled "*) n=tailscaled ;; "caddy run"*) n=caddy ;; *) continue ;; esac
+	echo "$n=$(stat -c %U $p)"; done' | LC_ALL=C sort | xargs; }
+SPLIT="caddy=caddy celld=celld celldi=celld_isolated hamstr=hamstr s3=s3 s3i=s3_isolated tailscaled=hamstr"
+SHARED="caddy=celld celld=celld celldi=celld hamstr=celld s3=celld s3i=celld tailscaled=celld"
+# A fingerprint of the secrets; the isolated node's are added to older installs.
+secrets() { docker exec -u 0 "$C" grep -v ^ISOLATED_ /data/secrets.env | sha256sum; }
 
 case_split() {
 	# Port 80 on a host where only root may bind it, as on Home Assistant.
@@ -48,32 +49,54 @@ case_split() {
 		-e HTTP_PORT=80 --sysctl net.ipv4.ip_unprivileged_port_start=1024
 	docker exec "$C" curl -fsS -o /dev/null http://127.0.0.1:80/ || fail "port 80"
 	[ "$(users)" = "$SPLIT" ] || fail "users: $(users)"
-	# As celld: none of the others' files, processes or sockets.
-	docker exec -u celld "$C" bash -c '
-		bad=0; no() { echo "celld could: $*"; bad=1; }
-		for f in /data/secrets.env /data/hamstr /data/s3 /data/tailscale /data/names /data/tls /data/caddy /tmp/appliance/hamstr /tmp/appliance/caddy-admin; do
+	# As either celld: none of the others' files, processes or sockets.
+	local user own other
+	for user in "celld celld celld-isolated" "celld_isolated celld-isolated celld"; do
+	read -r user own other <<<"$user"
+	docker exec -u "$user" "$C" bash -c '
+		me=$1 own=$2
+		bad=0; no() { echo "$me could: $*"; bad=1; }
+		for f in "/data/$3" /data/secrets.env /data/hamstr /data/s3 /data/s3-isolated /data/tailscale /data/names /data/tls /data/caddy /tmp/appliance/hamstr /tmp/appliance/caddy-admin; do
 			[ -e "$f" ] || no "not even find $f"
 			[ ! -r "$f" ] && [ ! -w "$f" ] || no "open $f"
 		done
 		ls /data >/dev/null 2>&1 && no "list /data"
 		touch /data/x 2>/dev/null && no "write to /data"
 		mv /tmp/appliance /tmp/gone 2>/dev/null && no "move the socket directory"
-		[ -r /data/celld ] && [ -w /data/celld ] || no "NOT use its own directory"
+		[ -r "/data/$own" ] && [ -w "/data/$own" ] || no "NOT use its own directory"
 		seen=0
 		for p in /proc/[0-9]*; do
-			[ "$(stat -c %U "$p" 2>/dev/null)" = celld ] && continue
+			[ "$(stat -c %U "$p" 2>/dev/null)" = "$me" ] && continue
 			seen=$((seen + 1))
 			cat "$p/environ" >/dev/null 2>&1 && no "read the environment of $(tr "\0" " " < "$p/cmdline")"
 			kill -0 "${p#/proc/}" 2>/dev/null && no "signal ${p#/proc/}"
 		done
 		[ $seen -ge 5 ] || no "NOT see the other processes (test broken)"
-		exit $bad' || fail "celld reaches the other services"
+		exit $bad' check "$user" "$own" "$other" || fail "$user reaches the other services"
+	done
+	# Nor their ports: only its own store and operator API, and the internet's 443 and 53.
+	if docker exec "$C" perl /app/connect-only.pl --check; then
+		docker cp -q "$(dirname "$0")/connect.pl" "$C:/connect.pl"
+		local port reached ports=47270,47281,53,443
+		[ "$(docker exec -u celld_isolated "$C" perl /connect.pl 47181 | xargs)" = "tcp mptcp fast open" ] || fail "without limits every way should connect (test broken)"
+		for port in 80 8099 47101 47130 47170 47180 47181 47280; do
+			reached=$(docker exec -u celld_isolated "$C" setpriv --no-new-privs perl /app/connect-only.pl $ports perl /connect.pl $port)
+			[ -z "$reached" ] || fail "with only $ports, port $port was reached by: $reached"
+		done
+		[ "$(docker exec -u celld_isolated "$C" setpriv --no-new-privs perl /app/connect-only.pl $ports perl /connect.pl 47281)" = tcp ] || fail "its own port is closed"
+		# The running nodes have those limits: one more seccomp filter than the rest.
+		filters() { docker exec "$C" bash -c 'for p in /proc/[0-9]*; do tr "\0" " " < $p/cmdline 2>/dev/null | grep "^$1" >/dev/null && sed -n "s/^Seccomp_filters:[[:space:]]*//p" $p/status; done; true' filters "$1" | xargs; }
+		local base; base=$(filters "node hamstr/")
+		[ "$(filters "celld ")" = "$((base + 1)) $((base + 1))" ] || fail "the nodes run without the limits: $(filters "celld ") filters, Hamstr $base"
+	else
+		echo "NOT TESTED: this kernel cannot limit connections"
+	fi
 	# Each service's environment, by name only. --privileged: not even root can read
 	# another user's without CAP_SYS_PTRACE.
 	check() { # <process> <forbidden> <required> <capabilities>
 		docker exec --privileged "$C" bash -c '
 			for p in /proc/[0-9]*; do
-				tr "\0" " " < $p/cmdline 2>/dev/null | grep "^$1" >/dev/null || continue
+				tr "\0" " " < $p/cmdline 2>/dev/null | grep -E "^$1" >/dev/null || continue
 				names=$(tr "\0" "\n" < $p/environ | cut -d= -f1)
 				hit=$(grep -xE "$2" <<<"$names") && { echo "$1 has" $hit; exit 1; }
 				grep -xE "$3" <<<"$names" >/dev/null || { echo "$1 lacks $3"; exit 1; }
@@ -82,10 +105,16 @@ case_split() {
 			done
 			echo "no process $1"; exit 1' check "$1" "$2" "$3" "${4:-0}" || fail "environment"
 	}
-	local all="S3_ACCESS_KEY|S3_SECRET_KEY|HAMSTR_SECRET|CF_DNS_API_TOKEN"
+	local all="ISOLATED_.*|S3_ACCESS_KEY|S3_SECRET_KEY|HAMSTR_SECRET|CF_DNS_API_TOKEN"
 	local tokens="ADMIN_TOKEN|READ_TOKEN|PROXY_TOKEN|AUTH_KEY|OIDC_.*"
-	check "versitygw " "$all|$tokens" ROOT_SECRET_ACCESS_KEY
-	check "celld " "$all|OIDC_.*|ROOT_.*" ADMIN_TOKEN
+	check "versitygw .*:47170" "$all|$tokens" ROOT_SECRET_ACCESS_KEY
+	check "versitygw .*:47270" "$all|$tokens" ROOT_SECRET_ACCESS_KEY
+	check "celld .*:47180" "$all|OIDC_.*|ROOT_.*" ADMIN_TOKEN
+	check "celld .*:47280" "$all|OIDC_.*|ROOT_.*|AUTH_.*" ADMIN_TOKEN
+	# The nodes share no key or token.
+	docker exec --privileged "$C" bash -c '
+		of() { for p in /proc/[0-9]*; do tr "\0" " " < $p/cmdline 2>/dev/null | grep -E "^celld .*:$1" >/dev/null && tr "\0" "\n" < $p/environ | grep -E "^(AWS_(ACCESS|SECRET)_.*|.*_TOKEN)=" | cut -d= -f2-; done; true; }
+		[ "$(of 47180 | wc -l)" = 5 ] && [ -z "$(comm -12 <(of 47180 | sort) <(of 47280 | sort))" ]' || fail "the nodes share a secret"
 	check "node hamstr/" "S3_.*|AWS_.*|READ_TOKEN|CF_.*" HAMSTR_SECRET
 	check "tailscaled " "$all|$tokens" PATH
 	check "caddy run" "$all|$tokens" HTTP_PORT 1024 # NET_BIND_SERVICE only
@@ -108,7 +137,7 @@ upgrade() { # <old image> [docker args for it]
 	[ "$(users)" = "$SPLIT" ] || fail "after the upgrade: $(users)"
 	[ "$(secrets)" = "$before" ] || fail "secrets.env changed"
 	docker exec -u hamstr "$C" grep -q note /data/hamstr/marker || fail "Hamstr cannot read its old files"
-	docker exec "$C" bash -c 'for d in s3:s3 celld:celld hamstr:hamstr tailscale:hamstr caddy:caddy; do find /data/${d%:*} ! -user ${d#*:}; done' | grep . && fail "files left with the old owner"
+	docker exec "$C" bash -c 'for d in s3:s3 celld:celld s3-isolated:s3_isolated celld-isolated:celld_isolated hamstr:hamstr tailscale:hamstr caddy:caddy; do find /data/${d%:*} ! -user ${d#*:}; done' | grep . && fail "files left with the old owner"
 	docker exec "$C" /app/with-env /app/admin.sh GET /overview >/dev/null || fail "celld after the upgrade"
 	stop
 	# Power cut halfway: some files moved over, the directory itself not yet.
@@ -125,6 +154,17 @@ upgrade() { # <old image> [docker args for it]
 case_layout() { upgrade "$IMAGE" -e HAMSTR_SINGLE_USER=1; }
 case_release() { [ -z "${OLD_IMAGE:-}" ] && { echo "skipped (OLD_IMAGE not set)"; return; }; upgrade "$OLD_IMAGE"; }
 
+# Without the second node: as before it existed, and the files stay for when it is back.
+case_off() {
+	start "$IMAGE"
+	stop
+	start "$IMAGE" -e HAMSTR_ISOLATED_APPS=off
+	[ "$(users)" = "caddy=caddy celld=celld hamstr=hamstr s3=s3 tailscaled=hamstr" ] || fail "users: $(users)"
+	docker exec "$C" test -d /data/s3-isolated/celld || fail "the isolated apps' data is gone"
+	stop
+	echo "HAMSTR_ISOLATED_APPS=off runs one node and keeps the other's data"
+}
+
 case_shared() {
 	docker run --rm --entrypoint chown -v "$C:/data" "$IMAGE" 10001:10001 /data
 	start "$IMAGE" --user 10001:10001 --cap-drop ALL --cap-add NET_BIND_SERVICE
@@ -138,8 +178,9 @@ case_shared() {
 	echo "--user 10001 and a root without the capabilities still work, sharing one user"
 }
 
+CASES="split layout release off shared"
 pids=()
-for name in split layout release shared; do
+for name in $CASES; do
 	C=$RUN-$name
 	docker volume create "$C" >/dev/null
 	(trap - EXIT; t0=$SECONDS; "case_$name" > "$OUT/$name" 2>&1; rc=$?; echo "($((SECONDS - t0)) s)" >> "$OUT/$name"; exit $rc) &
@@ -147,7 +188,7 @@ for name in split layout release shared; do
 done
 status=0
 i=0
-for name in split layout release shared; do
+for name in $CASES; do
 	wait "${pids[$i]}" || status=1
 	i=$((i + 1))
 	echo "== $name"; cat "$OUT/$name"

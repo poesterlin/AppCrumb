@@ -13,6 +13,7 @@ export async function load({ locals, url }) {
 	return {
 		admin: c.isAdmin(locals.user),
 		apps: apps.map((a) => c.appJson(a, { crumbs: counts.get(a.slug) ?? 0 })),
-		market
+		market,
+		modes: c.modes,
 	};
 }

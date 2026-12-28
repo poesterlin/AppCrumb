@@ -12,7 +12,7 @@ export const GET = guard(async (event) => {
 	if (site !== null && site !== "same-origin" && site !== "none") return json(c, 403, { error: "cross-origin request" });
 	const crumb = c.q.crumb.get(event.params.id);
 	if (!crumb || crumb.trashed_at || crumb.owner_id !== me.id) return json(c, 404, { error: "no such crumb" });
-	if (c.isRestoring(crumb.id)) return json(c, 409, { error: "this item is being restored right now" });
+	if (c.isRestoring(crumb.id)) return json(c, 409, { error: "this item is being restored or moved right now" });
 	const { file } = await c.backupCrumb(crumb);
 	return sendBackup(c, file, backupName(c, crumb.title));
 });

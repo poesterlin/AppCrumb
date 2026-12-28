@@ -26,6 +26,7 @@ export async function load({ locals, params }) {
 	return {
 		admin: c.isAdmin(me),
 		installed,
+		modes: c.modes,
 		detail,
 		error,
 		storePublic: origin?.publicUrl ?? c.activeStore()?.publicUrl ?? "",

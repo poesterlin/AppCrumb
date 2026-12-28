@@ -27,6 +27,12 @@ Adjust `hamstr-data` if you renamed the container; the volume is `<container>-da
 If a release breaks something, put the previous tag back in `compose.yaml`, then `docker compose up -d`. The data is
 not migrated backwards automatically; restoring the backup is the safe path.
 
+::: warning Going back to 0.3 with isolated apps
+Versions before 0.4.0 know only one place for apps. While any app is [isolated](/using/apps#where-an-app-runs), they
+refuse to start (`refusing to start on newer data`) instead of showing its items as empty. Set every app to **Normal**
+first. If you already went back, return to the newer version, do that, and try again. Nothing is lost.
+:::
+
 ## Home Assistant
 
 Update the add-on from the add-on store. The add-on repository's `version` selects the image tag. Home Assistant

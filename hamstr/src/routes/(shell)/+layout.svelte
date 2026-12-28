@@ -6,6 +6,7 @@
 	import UninstallModal from "#lib/components/UninstallModal.svelte";
 	import RestoreModal from "#lib/components/RestoreModal.svelte";
 	import ResetModal from "#lib/components/ResetModal.svelte";
+	import ModeModal from "#lib/components/ModeModal.svelte";
 	import ManageDataModal from "#lib/components/ManageDataModal.svelte";
 
 	let { data, children } = $props();
@@ -48,4 +49,5 @@
 	<RestoreModal />
 	<ResetModal />
 	<ManageDataModal />
+	<ModeModal />
 {/if}

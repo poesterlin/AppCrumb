@@ -6,6 +6,10 @@ export * from "@hamstr/ui/state.svelte.ts";
 export const uninstallState = $state({ app: null });
 export const askUninstall = (app) => (uninstallState.app = app);
 
+// Where an app runs (normal or isolated). The layout's dialog asks and moves it.
+export const modeState = $state({ app: null });
+export const askMode = (app) => (modeState.app = app);
+
 // Backups: restoring one into an item, or importing one as a new item. The
 // layout's dialog asks for the file and confirms.
 export const restoreState = $state({ crumb: null, app: null });

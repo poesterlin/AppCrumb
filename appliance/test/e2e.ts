@@ -97,6 +97,7 @@ try {
 	t = performance.now();
 	const installed = await api(ada, "POST", "/api/apps", { id: "e2e/pinboard" });
 	assert.equal(installed.status, 200, installed.text);
+	assert.equal(installed.json.app.mode, "isolated", "new apps run on the second node");
 	console.log(`installed pinboard from the store: ${ms(t)}`);
 	const board = (await api(ada, "POST", "/api/crumbs", { slug: "pinboard", title: "Kitchen" })).json.crumb;
 	assert.equal((await go(ada, (await api(ada, "POST", `/api/crumbs/${board.id}/open`, { path: "/" })).json.url)).status, 303);
@@ -110,11 +111,22 @@ try {
 	const anon = new Browser(PORT);
 	assert.equal((await anon.request("GET", "/__admin/overview", { host: "admin.internal" })).status, 404);
 	assert.equal((await anon.request("GET", "/", { host: host(board.id) })).status, 401);
-	const direct = sh("docker", ["exec", NAME, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", `Host: ${host(board.id)}`, "http://127.0.0.1:47180/"]);
-	assert.equal(direct, "404", "celld answers a crumb only with the proxy token");
+	for (const node of [47180, 47280]) {
+		const direct = sh("docker", ["exec", NAME, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", `Host: ${host(board.id)}`, `http://127.0.0.1:${node}/`]);
+		assert.equal(direct, "404", "celld answers a crumb only with the proxy token");
+	}
 	const eve = await signIn({ sub: "u-eve", email: "eve@example.com", name: "Eve" });
 	assert.notEqual((await eve.request("GET", "/", { host: host(board.id) })).status, 200);
 	console.log("admin.internal 404 at the front door; crumb closed to anonymous, to Eve and to direct celld requests");
+
+	// To the normal node and back to the isolated one, data and session included.
+	for (const mode of ["normal", "isolated"]) {
+		t = performance.now();
+		const moved = await api(ada, "POST", "/api/apps/pinboard/mode", { mode });
+		assert.deepEqual([moved.status, moved.json.moved, moved.json.failed], [200, 1, []], moved.text);
+		assert.match((await ada.request("GET", "/", { host: host(board.id) })).text, /Buy oat milk/);
+		console.log(`moved pinboard and its board to the ${mode} node: ${ms(t)}`);
+	}
 
 	// A plain celld site, deployed the way tools/deploy.sh does it.
 	execFileSync("npm", ["run", "build"], { cwd: `${REPO}/sites/example`, stdio: "ignore" });

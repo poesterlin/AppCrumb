@@ -8,19 +8,20 @@
 // Never touches the compose stack.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Node } from "../../tests/harness.ts";
 import { createStore } from "../../store/server.ts";
 import { createHamstr } from "../server.ts";
-import { Browser, mockIdp } from "./helpers.ts";
+import { Browser, mockIdp, tearDown } from "./helpers.ts";
 
 const SHELL = "hamstr.test";
 const ORIGIN = { origin: `http://${SHELL}` };
 const FORM = { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate" };
 const dir = mkdtempSync(join(tmpdir(), "hamstr-e2e-"));
 const node = new Node(Number(process.env.TEST_HAMSTR_PORT ?? 8790));
+const second = new Node(node.port + 1); // for isolated apps
 const store = createStore({ dataDir: join(dir, "store"), rateLimit: false, logging: false });
 const idp = await mockIdp();
 let hamstr;
@@ -49,7 +50,7 @@ try {
 	});
 	console.log("published pinboard through the hamstr CLI");
 
-	await node.start();
+	await Promise.all([node.start(), second.start()]);
 	hamstr = createHamstr({
 		dataDir: join(dir, "hamstr"),
 		shellHost: SHELL,
@@ -59,6 +60,7 @@ try {
 		celldApi: `http://127.0.0.1:${node.port}`,
 		adminToken: node.adminToken,
 		proxyToken: node.proxyToken,
+		isolated: { api: `http://127.0.0.1:${second.port}`, adminToken: second.adminToken, proxyToken: second.proxyToken },
 		secret: "e2e-secret",
 		oidc: { issuer: idp.issuer, clientId: idp.clientId, clientSecret: idp.clientSecret },
 		logging: false,
@@ -87,16 +89,17 @@ try {
 	const ada = await signIn({ sub: "u-ada", email: "ada@example.com", name: "Ada Lovelace" });
 	hamstr.core.accounts.setProvider("e2e", hamstr.core.seededProvider, { autoApprove: true });
 	let t = performance.now();
-	const installed = await api(ada, "POST", "/api/apps", { id: "e2e/pinboard" });
+	const installed = await api(ada, "POST", "/api/apps", { id: "e2e/pinboard", mode: "normal" });
 	assert.equal(installed.status, 200, installed.text);
+	assert.equal(installed.json.app.mode, "normal");
 	console.log(`installed pinboard (download, verify, upload, boot check): ${ms(t)}`);
 
 	t = performance.now();
 	const kitchen = (await api(ada, "POST", "/api/crumbs", { slug: "pinboard", title: "Kitchen" })).json.crumb;
 	console.log(`created crumb ${kitchen.id}: ${ms(t)}`);
 	// Pinboard is one per person: a second board is refused.
-	const second = await api(ada, "POST", "/api/crumbs", { slug: "pinboard", title: "Garage" });
-	assert.equal(second.status, 409, second.text);
+	const garage = await api(ada, "POST", "/api/crumbs", { slug: "pinboard", title: "Garage" });
+	assert.equal(garage.status, 409, garage.text);
 
 	// The crumb is invisible to anything but the proxy.
 	assert.equal((await node.request("GET", "/", { host: host(kitchen.id) })).status, 404);
@@ -171,6 +174,25 @@ try {
 	const direct = (performance.now() - t) / N;
 	console.log(`GET /whoami, mean of ${N}: ${viaProxy.toFixed(1)} ms through Hamstr, ${direct.toFixed(1)} ms straight to celld`);
 
+	// To the isolated node and back, with real data: the live board and the trashed copy.
+	const exportOf = async () => (await ada.request("GET", `/api/crumbs/${kitchen.id}/export`, { host: SHELL, headers: { "sec-fetch-site": "same-origin" } })).json.pins;
+	const pins = await exportOf();
+	assert.equal(pins.length, 2);
+	for (const [mode, to, from] of [["isolated", second, node], ["normal", node, second]] as const) {
+		t = performance.now();
+		const moved = await api(ada, "POST", "/api/apps/pinboard/mode", { mode });
+		assert.equal(moved.status, 200, moved.text);
+		assert.deepEqual([moved.json.moved, moved.json.failed, moved.json.app.mode], [2, [], mode]);
+		console.log(`moved the app and its 2 boards to the ${mode} node: ${ms(t)}`);
+		const via = (n) => n.request("GET", "/whoami", { host: host(kitchen.id), headers: { "x-celld-proxy-token": n.proxyToken } });
+		assert.equal((await via(to)).status, 200);
+		assert.equal((await via(from)).status, 404, "nothing left on the other node");
+		assert.deepEqual(await exportOf(), pins);
+		assert.equal((await ada.request("POST", "/pin", { host: host(kitchen.id), headers: FORM, body: `text=On+${mode}&color=sun` })).status, 303);
+		pins.splice(0, pins.length, ...(await exportOf()));
+		assert.ok(pins.some((p) => p.text === `On ${mode}`), "it takes new pins there");
+	}
+
 	// Nobody else gets in: another signed-in person cannot open the board.
 	const eve = await signIn({ sub: "u-eve", email: "eve@example.com", name: "Eve" });
 	assert.equal((await api(eve, "POST", `/api/crumbs/${kitchen.id}/open`, { path: "/" })).status, 404);
@@ -194,9 +216,5 @@ try {
 	assert.equal(opened.json.crumb.id, kitchen.id);
 	console.log("e2e: install, crumbs, identity, export, backup and restore, privacy and deletion — OK");
 } finally {
-	await hamstr?.close();
-	await node.stop();
-	await store.close();
-	await idp.close();
-	rmSync(dir, { recursive: true, force: true });
+	await tearDown({ hamstr, nodes: [node, second], store, idp, dir });
 }

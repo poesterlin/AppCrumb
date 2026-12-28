@@ -7,6 +7,7 @@ export function load({ locals }) {
 		me: user ? { id: user.id, name: user.name, email: user.email, role: user.role, admin: c.isAdmin(user) } : null,
 		// People waiting for an admin to let them in.
 		pending: user && c.isAdmin(user) ? c.accounts.pendingCount() : 0,
+		isolationGap: c.isolationGap,
 		name: c.NAME
 	};
 }

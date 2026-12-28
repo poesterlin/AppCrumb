@@ -82,18 +82,38 @@ old allowlist.
 
 Be explicit with yourself about these:
 
-- **Sites share one process, one heap and one disk.** This is a capability boundary, not a fault boundary. A bug in
-  celld's isolate boundary, in the platform's prelude, or in V8 could let one site affect another. Today, the real
-  isolation for code you do not trust is a separate node with its own bucket and process.
+- **Sites on one node share one process, one heap and one disk.** This is a capability boundary, not a fault boundary.
+  A bug in celld's isolate boundary, in the platform's prelude, or in V8 could let one site affect another. That is what
+  [isolated apps](#isolated-apps) are for.
 - **Apps run with your node's resources.** A buggy app can use its CPU and memory limits, and fill the bucket with
   writes within its object quota. Limits bound the damage; they do not eliminate it.
 - **Moderation is distribution control, not containment.** The official store checks, reviews and can remove releases.
   It never executes code and cannot reach your node. A self-hosted store may run with review off.
 - **The host is trusted.** Each service runs as its own non-root user; only the small supervisor is root inside
   the container. A kernel or Docker escape is outside this model.
-- **Breaking out of celld exposes every app, not the rest.** In the appliance, celld's user cannot read Hamstr's
-  accounts, your sign-in and DNS credentials, or the certificate's key. It can read all apps' data and use the network.
-  In [home mode](/install/home-mode) that includes Hamstr itself, which treats everyone as the owner.
+- **Breaking out of celld exposes every app on that node, not the rest.** In the appliance, celld's user cannot read
+  Hamstr's accounts, your sign-in and DNS credentials, or the certificate's key. It can read the data of the apps on its
+  node, and connect to web servers (port 443), your own network's included.
+
+## Isolated apps
+
+An admin picks for each app [where it runs](/using/apps#where-an-app-runs). Normal apps and your own sites share one
+celld node. Isolated apps share a second one, which has its own process, user, storage, keys and tokens. An isolated app
+that breaks out of its isolate finds none of the normal apps' data, and no key that opens it.
+
+What this does not do:
+
+- **Isolated apps are not separated from each other** by more than celld's isolates.
+- **They share the host**: its kernel, and in the appliance also its memory and disk. An app can still use those up.
+- **The network needs a recent kernel.** In the appliance both nodes sit in one container, and celld's operator port has
+  no login. So each node may only open connections to its own storage, DNS and port 443. That needs Landlock
+  (Linux 6.7 or newer). Without it the log says `this kernel can't limit connections`, and code that breaks out of one
+  node could reach the other through its port, and in [home mode](/install/home-mode) Hamstr as the owner. **Home
+  Assistant OS does not have Landlock**, so there isolation is a hurdle, not a wall. In the compose stack the nodes are
+  separate containers on separate networks, on any kernel.
+- **With one shared user** (`--user 10001`, `HAMSTR_SINGLE_USER=1`) there is no real separation.
+
+Hamstr shows a note under **Where it runs…** when one of the last two applies.
 
 ## Moderation on the official store
 
@@ -109,8 +129,8 @@ moderation mistakes happen. Treat it as one input when deciding what to install,
 
 ## Operator checklist
 
-1. **Run apps you trust.** Treat every install as running code on the node. If you need to run code you do not trust,
-   use a separate node with its own bucket and process for that trust tier — that is the only real separation today.
+1. **Run apps you trust**, and leave the rest isolated. Treat every install as running code on your machine. For code
+   you expect to be hostile, use a separate install on a separate machine.
 2. **Back up.** An isolated app is still a bug away from deleting its own data. Copy `/data` and `secrets.env`
    together.
 3. **LAN-only by default.** Do not put a personal install in a public tunnel without a reason, sign-in and a backup.

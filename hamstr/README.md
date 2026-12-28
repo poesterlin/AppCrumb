@@ -165,6 +165,28 @@ trash included; the dialog says how many and from whom first. In the API,
 answers 409 while items exist unless called with `?items=delete`. If any
 item's site cannot be deleted, the app stays installed.
 
+### Normal and isolated apps
+
+With a second celld node, every app has a mode. **Normal** apps run on the main node, together with the
+plain sites. **Isolated** ones run on the second node, which shares no storage,
+key or token with it. New apps are isolated unless the admin picks otherwise;
+apps from before the second node stay normal; an update never changes the mode.
+
+- `CELLD_ISOLATED_API`, `ISOLATED_ADMIN_TOKEN` and `ISOLATED_PROXY_TOKEN` point
+  Hamstr at it. Without them every app is normal and the choice is hidden. The
+  appliance sets them; in compose it is the `isolated` profile (`.env.example`).
+- `POST /api/apps` takes `mode` (`normal` or `isolated`) for a new app;
+  `POST /api/apps/<slug>/mode` changes it. That gets the installed version's
+  bundle from the store again, puts it on the other node and moves the items one
+  at a time: hold the traffic, wait for running requests, dump, restore on the
+  other node, switch, delete the old copy. The answer lists the ones that failed;
+  they stay on their old node and work. Another try, or the next start, moves them.
+- `crumbs.node` says where an item is, `apps.node` where new ones are made
+  (`src/lib/server/moves.ts`).
+- While anything is isolated, `hamstr.db` has `user_version` 3, so a Hamstr that
+  does not know the second node refuses to start on it instead of showing empty items.
+  With everything normal it is 2 again, and going back works.
+
 Data: `hamstr-data` holds Hamstr's SQLite databases: `hamstr.db` (apps,
 crumbs) and `auth.db` (people, groups, sign-in providers with their secrets
 encrypted, sessions, site rules, the activity log). The crumbs' data is in the celld bucket like any site's. Back up both.
@@ -219,8 +241,8 @@ Limits worth knowing:
   domain with your other services. App JavaScript can still set
   `document.cookie = "…; domain=example.com"` (the proxy only filters
   `Set-Cookie` headers). For apps you don't trust, use a separate crumb domain —
-  that isolates cookies, not the runtime; a separate node is the real
-  separation.
+  that isolates cookies. For the runtime, run them
+  [isolated](#normal-and-isolated-apps), on a node of their own.
 - The runtime boundary is celld's (isolates in one process), not a VM and not
   yet a claimed hostile-app sandbox: see the checklist in docs/SECURITY.md. Run
   apps you trust. Moderation on the official store lowers risk; it is not

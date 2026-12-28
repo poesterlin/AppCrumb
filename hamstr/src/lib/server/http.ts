@@ -139,3 +139,12 @@ export function requireUser(event) {
 export function requireSameOrigin(event) {
 	if (!sameOrigin(event, event.locals.core)) throw new HttpError(403, "cross-origin request");
 }
+
+/** An admin, on a same-origin request that changes something; `what` is what
+ *  only an admin can do. */
+export function requireAdmin(event, what) {
+	const user = requireUser(event);
+	requireSameOrigin(event);
+	if (!event.locals.core.isAdmin(user)) throw new HttpError(403, `only an admin can ${what}`);
+	return user;
+}

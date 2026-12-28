@@ -3,6 +3,7 @@
 // cookies per "browser".
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { once } from "node:events";
+import { rmSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 
 const b64 = (v: unknown): string => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
@@ -32,6 +33,7 @@ export interface MockCelld {
 	failCheck: boolean;
 	failRestore: string | null;
 	failActivate: string | null;
+	failDelete: string | null;
 	/** Called with each admin call's path and query; an answer holds that call until it resolves. */
 	gate: ((path: string, query: Record<string, string>) => Promise<unknown> | undefined) | null;
 	port: number;
@@ -120,7 +122,7 @@ export async function mockIdp({ clientId = "hamstr-test", clientSecret = "s3cret
 
 /** A celld stand-in: records admin calls, answers them, and echoes crumb requests. */
 export async function mockCelld({ adminToken = "admin-token", proxyToken = "proxy-token" }: { adminToken?: string; proxyToken?: string } = {}): Promise<MockCelld> {
-	const node: any = { adminToken, proxyToken, calls: [], sites: new Map(), failCheck: false, data: new Map(), failRestore: null, failActivate: null, gate: null };
+	const node: any = { adminToken, proxyToken, calls: [], sites: new Map(), failCheck: false, data: new Map(), failRestore: null, failActivate: null, failDelete: null, gate: null };
 	const server = createServer(async (req, res) => {
 		const chunks: Buffer[] = [];
 		for await (const chunk of req) chunks.push(chunk);
@@ -161,6 +163,10 @@ export async function mockCelld({ adminToken = "admin-token", proxyToken = "prox
 			if (path === "/activate") node.sites.set(url.searchParams.get("host"), url.searchParams.get("version"));
 			if (path === "/site" && req.method === "DELETE") {
 				const id = url.searchParams.get("id");
+				if (node.failDelete === id) {
+					node.failDelete = null;
+					return send(500, { error: "boom" });
+				}
 				if (!node.sites.has(id)) return send(404, { error: "no site" });
 				node.sites.delete(id);
 				node.data.delete(id);
@@ -169,6 +175,7 @@ export async function mockCelld({ adminToken = "admin-token", proxyToken = "prox
 		}
 		// A crumb request through the proxy.
 		if (req.headers["x-celld-proxy-token"] !== proxyToken || !node.sites.has(req.headers.host)) return send(404, { error: "no site" });
+		if (url.pathname === "/slow") return void setTimeout(() => res.writeHead(200).end("slow"), 600);
 		if (url.pathname === "/not-modified") return res.writeHead(304, { etag: '"v1"' }).end();
 		if (url.pathname === "/setcookie") {
 			return res
@@ -246,4 +253,13 @@ export class Browser {
 			req.end();
 		});
 	}
+}
+
+/** Stop everything a script started against real nodes, and delete its data. */
+export async function tearDown({ hamstr, nodes, store, idp, dir }: { hamstr?: { close(): Promise<unknown> }; nodes: { stop(): Promise<unknown> }[]; store: { close(): Promise<unknown> }; idp: MockIdp; dir: string }): Promise<void> {
+	await hamstr?.close();
+	await Promise.all(nodes.map((node) => node.stop()));
+	await store.close();
+	await idp.close();
+	rmSync(dir, { recursive: true, force: true });
 }

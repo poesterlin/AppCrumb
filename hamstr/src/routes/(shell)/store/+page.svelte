@@ -7,7 +7,7 @@
 	import { appMenu, openApp } from "#lib/client/actions.ts";
 	import AppCard from "@hamstr/ui/components/AppCard.svelte";
 	import ConsentModal from "#lib/components/ConsentModal.svelte";
-	import { install as installApp, latestRelease, newDevices, newHosts } from "#lib/client/install.ts";
+	import { install as installApp, latestRelease, questions } from "#lib/client/install.ts";
 
 	let { data } = $props();
 
@@ -47,7 +47,7 @@
 		}, 250);
 	}
 
-	// "Get" and "Update" go straight through; only new internet access or devices ask first.
+	// "Get" and "Update" go straight through, unless something needs asking first.
 	let consent = $state(null);
 	async function get(id, update = false) {
 		if (busy) return;
@@ -56,12 +56,8 @@
 			const detail = await api(`/api/market/${id.split("/").map(encodeURIComponent).join("/")}`);
 			const release = latestRelease(detail);
 			if (!release) throw new Error(`${detail.app.name} has no published release`);
-			const added = newHosts(release, installed.get(id));
-			const addedDevices = newDevices(release, installed.get(id));
-			if (added.length || addedDevices.length) {
-				consent = { id, update, release, name: detail.app.name, app: detail.app, version: release.version, egress: release.manifest.egress ?? [], added, devices: release.manifest.devices ?? [], addedDevices };
-				return;
-			}
+			const ask = questions({ release, app: detail.app, installed: installed.get(id), update, modes: data.modes });
+			if (ask) return void (consent = { id, ...ask });
 			await run(id, release.version, detail.app.name, update, false);
 		} catch (err) {
 			oops(err);
@@ -70,10 +66,10 @@
 		}
 	}
 
-	async function run(id, version, name, update, allowEgress) {
+	async function run(id, version, name, update, allowEgress, mode = undefined) {
 		busy = id;
 		try {
-			await installApp({ id, version, name, update, allowEgress });
+			await installApp({ id, version, name, update, allowEgress, mode });
 			consent = null;
 			const mine = installed.get(id);
 			if (mine) delete updates[mine.slug];
@@ -159,6 +155,6 @@
 		{consent}
 		busy={busy === consent.id}
 		onclose={() => (consent = null)}
-		onallow={() => run(consent.id, consent.version, consent.name, consent.update, true)}
+		onallow={(mode) => run(consent.id, consent.version, consent.name, consent.update, true, mode)}
 	/>
 {/if}

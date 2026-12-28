@@ -8,11 +8,13 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BundleError } from "../../../../packages/app-format/bundle.ts";
 import { ManifestError, validateManifest } from "../../../../packages/app-format/manifest.ts";
-import { CelldError, createCelld, downloadBundle } from "../../../lib/celld.ts";
+import { CelldError, downloadBundle } from "../../../lib/celld.ts";
 import { AuthError, createCore as createAccounts } from "../../../lib/auth/core.ts";
+import { createInflight, createNodes, type NodeSettings } from "../../../lib/nodes.ts";
 import { safePath } from "../../../lib/path.ts";
 import { siteOf } from "../../../lib/site.ts";
 import { createStores, ensureStores } from "../../../lib/stores.ts";
+import { createMoves, createPlacement } from "./moves.ts";
 import { createTailnet, type TailnetOptions } from "./tailnet.ts";
 
 export { AuthError, CelldError, ManifestError, BundleError, safePath };
@@ -26,9 +28,10 @@ const MAX_CRUMBS_PER_USER = 500;
 /** Largest backup Hamstr accepts for a restore or an import. */
 const MAX_BACKUP_BYTES = 1024 * 1024 * 1024;
 const BACKUP_EXTENSION = "hamstr-backup";
-/** The `user_version` this build writes and knows how to read. Bump it with
- *  every schema change: an older build must refuse data a newer one wrote. */
-const SCHEMA_VERSION = 2;
+/** The newest `user_version` this build knows. Bump it with every schema change:
+ *  an older build must refuse data a newer one wrote. 3 is only written while
+ *  something is on the isolated node (see moves.ts); otherwise it stays at 2. */
+const SCHEMA_VERSION = 3;
 
 /** -1, 0 or 1 as semver a is older, the same or newer than b (pre-releases
  *  sort before their release). */
@@ -103,6 +106,9 @@ export interface CoreOptions {
 	adminHost?: string;
 	adminToken?: string;
 	proxyToken?: string;
+	/** A second node, for apps that run isolated (lib/nodes.ts). */
+	isolated?: NodeSettings;
+	isolationGap?: string;
 	secret?: string;
 	/** Seeds the first sign-in provider on a fresh install; later the Settings page manages providers. */
 	oidc?: { issuer: string; clientId: string; clientSecret: string; name?: string };
@@ -164,6 +170,16 @@ export function createCore(options: CoreOptions = {}) {
 		adminHost: options.adminHost ?? env.ADMIN_HOST ?? "admin.internal",
 		adminToken: options.adminToken ?? env.ADMIN_TOKEN ?? "",
 		proxyToken: options.proxyToken ?? env.PROXY_TOKEN ?? "",
+		// The second node, for apps that run isolated. Optional: without it every app is normal.
+		// What keeps the two nodes less apart than they should be, as the appliance found it:
+		// "network" (an escaped app reaches the other node's ports), "user" (its files too), or nothing.
+		isolationGap: ["network", "user"].find((gap) => gap === (options.isolationGap ?? env.HAMSTR_ISOLATION_GAP)) ?? null,
+		isolated: {
+			api: strip(options.isolated?.api ?? env.CELLD_ISOLATED_API ?? ""),
+			sites: strip(options.isolated?.sites ?? env.CELLD_ISOLATED_SITES_API ?? ""),
+			adminToken: options.isolated?.adminToken ?? env.ISOLATED_ADMIN_TOKEN ?? "",
+			proxyToken: options.isolated?.proxyToken ?? env.ISOLATED_PROXY_TOKEN ?? "",
+		},
 		secret: options.secret ?? env.HAMSTR_SECRET ?? "",
 		oidc: options.oidc ?? {
 			issuer: env.OIDC_ISSUER ?? "",
@@ -284,8 +300,13 @@ export function createCore(options: CoreOptions = {}) {
 	rmSync(tmpDir, { recursive: true, force: true });
 	mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
 
-	const celld = createCelld({ api: config.celldApi, adminHost: config.adminHost, adminToken: config.adminToken, tmpDir });
-	const sitesApi = new URL(options.sitesApi ?? env.CELLD_SITES_API ?? config.celldApi);
+	const nodes = createNodes({
+		normal: { api: config.celldApi, sites: options.sitesApi ?? env.CELLD_SITES_API, adminToken: config.adminToken, proxyToken: config.proxyToken },
+		isolated: config.isolated.api ? config.isolated : null,
+		adminHost: config.adminHost,
+		tmpDir,
+	});
+	const inflight = createInflight();
 
 	// --- database ----------------------------------------------------------------
 	const db = new DatabaseSync(join(config.dataDir, "hamstr.db"));
@@ -409,6 +430,7 @@ export function createCore(options: CoreOptions = {}) {
 	// Which registered store an app was Got from; updates keep using that origin
 	// even when Settings has another store active.
 	if (!db.prepare("SELECT 1 FROM pragma_table_info('apps') WHERE name = 'source_store'").get()) db.exec("ALTER TABLE apps ADD COLUMN source_store TEXT");
+	const placement = createPlacement(db, SCHEMA_VERSION);
 	// Registered AppCrumb URLs. One is active; browse and new Get use that one.
 	// HAMSTR_STORE seeds the first row on a fresh data directory; Settings owns the list after that.
 	ensureStores(db, { url: config.store, publicUrl: config.storePublic || config.store }, randomId, now);
@@ -421,7 +443,8 @@ export function createCore(options: CoreOptions = {}) {
 		secret: config.secret,
 		key: config.authKey || undefined,
 		dbPath: join(config.dataDir, "auth.db"),
-		celld: { call: (method, path, body) => celld.call(method, path, body) },
+		// Plain sites with sign-in are on the normal node; the isolated one has crumbs only.
+		celld: { call: (method, path, body) => nodes.normal.celld.call(method, path, body) },
 		hideSite: (site) => site.startsWith(config.crumbPrefix),
 	});
 	const seeded = seedAccounts();
@@ -440,7 +463,7 @@ export function createCore(options: CoreOptions = {}) {
 		const issuer = config.oidc.issuer.replace(/\/$/, "");
 		const known = accounts.providersList().find((p) => p.kind === "oidc" && p.issuer === issuer)?.id;
 		const pid = known ?? seedProvider();
-		if (pid && Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0) < 2) importLegacyPeople(pid);
+		if (pid && placement.base() < 2) importLegacyPeople(pid);
 		return pid ?? null;
 	}
 	function seedProvider() {
@@ -459,7 +482,8 @@ export function createCore(options: CoreOptions = {}) {
 			accounts.importPerson({ id: u.id, name: u.name, email: u.email, pid, subject: u.sub, label: u.login ?? u.email, role });
 		}
 		// Shell sessions and pending logins now live with the accounts.
-		db.exec("DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS logins; PRAGMA user_version = 2");
+		db.exec("DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS logins;");
+		placement.setBase(2);
 	}
 	function matchesLegacyAdmin(user) {
 		const names = [user.email, user.login, user.sub].filter(Boolean).map((s) => String(s).toLowerCase());
@@ -546,6 +570,7 @@ export function createCore(options: CoreOptions = {}) {
 			instances: m.instances ?? "many",
 			installedAt: app.installed_at,
 			updatedAt: app.updated_at,
+			...moves.modeJson(app),
 			...extra,
 		};
 	}
@@ -634,7 +659,8 @@ export function createCore(options: CoreOptions = {}) {
 	 *  by the store's id, but the local name is what rows, crumbs and uninstall
 	 *  go by: two ids can map to one name, and uninstall only knows the name. */
 	const installingSlugs = new Set<string>();
-	async function install(id, { version, allowEgress, user }) {
+	async function install(id, { version = undefined, allowEgress = false, mode = undefined, user }) {
+		moves.wanted(mode); // refuse a bad one before any download
 		if (installing.has(id)) throw new HttpError(409, `${id} is already being installed`);
 		const job = (async () => {
 			const hinted = id.includes("/") ? q.appByStoreId.get(id) : q.app.get(id);
@@ -654,10 +680,10 @@ export function createCore(options: CoreOptions = {}) {
 			}
 			if (manifest.slug !== storeId.split("/").pop()) throw new HttpError(422, "the release manifest is for another app");
 			const slug = manifest.slug;
-			if (installingSlugs.has(slug)) throw new HttpError(409, `an app called ${slug} is already being installed or updated; wait for it to finish`);
+			if (installingSlugs.has(slug)) throw new HttpError(409, `an app called ${slug} is already being installed, updated or moved; wait for it to finish`);
 			installingSlugs.add(slug);
 			try {
-				return await installRelease(origin, storeId, release, manifest, { allowEgress, user });
+				return await installRelease(origin, storeId, release, manifest, { allowEgress, mode, user });
 			} finally {
 				installingSlugs.delete(slug);
 			}
@@ -669,20 +695,22 @@ export function createCore(options: CoreOptions = {}) {
 			installing.delete(id);
 		}
 	}
-	async function installRelease(origin, storeId, release, manifest, { allowEgress, user }) {
+	/** `mode` is where a new app runs; an update stays where the app is. */
+	async function installRelease(origin, storeId, release, manifest, { allowEgress, mode, user }) {
 		const slug = manifest.slug;
 		const existing = q.app.get(slug);
 		await checkInstallAllowed(existing, storeId, manifest, allowEgress);
 		const newEgress = manifest.egress ?? [];
 		const { file, sha } = await downloadBundle(origin.url, storeId, release.version, release.bundleSha256, tmpDir);
-		let uploaded;
+		const node = existing ? String(existing.node) : moves.wanted(mode);
+		let codeVersion;
 		try {
-			uploaded = await celld.upload(file, { egress: newEgress, probeHost: `${config.crumbPrefix}probe-${randomId(8)}.${config.crumbDomain}` });
+			codeVersion = await moves.upload(file, { slug, node }, newEgress);
 		} finally {
 			rmSync(file, { force: true });
 		}
-		saveApp(existing, origin, storeId, manifest, { codeVersion: uploaded.version, sha, user });
-		const { moved, failed } = await moveCrumbs(slug, uploaded.version, newEgress);
+		saveApp(existing, origin, storeId, manifest, { codeVersion, sha, user, node });
+		const { moved, failed } = await updateCrumbs(slug, codeVersion, newEgress);
 		return { app: appJson(q.app.get(slug)), updatedCrumbs: moved, failedCrumbs: failed };
 	}
 	/** What an installed app already declares (hosts, devices), so only additions need consent. */
@@ -704,7 +732,7 @@ export function createCore(options: CoreOptions = {}) {
 		if (owner === storeId) return;
 		throw new HttpError(409, `this Hamstr already has an app called ${existing.name}${owner ? ` (${owner})` : ""}; remove it before getting ${storeId}`);
 	}
-	function saveApp(existing, origin, storeId, manifest, { codeVersion, sha, user }) {
+	function saveApp(existing, origin, storeId, manifest, { codeVersion, sha, user, node }) {
 		const stamp = now();
 		const manifestJson = JSON.stringify(manifest);
 		if (existing) {
@@ -713,18 +741,21 @@ export function createCore(options: CoreOptions = {}) {
 			).run(manifest.name, manifest.icon, manifest.summary, manifest.version, codeVersion, sha, manifestJson, stamp, storeId, origin.id, manifest.slug);
 			return;
 		}
-		db.prepare(
-			"INSERT INTO apps (slug, store_id, source_store, name, icon, summary, version, code_version, bundle_sha, manifest, installed_by, installed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		).run(manifest.slug, storeId, origin.id, manifest.name, manifest.icon, manifest.summary, manifest.version, codeVersion, sha, manifestJson, user.id, stamp, stamp);
+		tx(() => {
+			db.prepare(
+				"INSERT INTO apps (slug, store_id, source_store, name, icon, summary, version, code_version, bundle_sha, manifest, installed_by, installed_at, updated_at, node) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			).run(manifest.slug, storeId, origin.id, manifest.name, manifest.icon, manifest.summary, manifest.version, codeVersion, sha, manifestJson, user.id, stamp, stamp, node);
+			placement.mark();
+		});
 	}
 	/** Move existing crumbs to the new code. Their Durable Objects keep their data; migrations run on first use. */
-	async function moveCrumbs(slug, codeVersion, egress) {
+	async function updateCrumbs(slug, codeVersion, egress) {
 		const failed = [];
 		let moved = 0;
 		for (const crumb of db.prepare("SELECT * FROM crumbs WHERE slug = ?").all(slug)) {
 			if (crumb.code_version === codeVersion) continue;
 			try {
-				await celld.deployCrumb(crumbHost(crumb.id), codeVersion, egress);
+				await moves.nodeOf(crumb).celld.deployCrumb(crumbHost(crumb.id), codeVersion, egress);
 				db.prepare("UPDATE crumbs SET code_version = ? WHERE id = ?").run(codeVersion, crumb.id);
 				moved++;
 			} catch (err) {
@@ -747,35 +778,41 @@ export function createCore(options: CoreOptions = {}) {
 		const taken = (a) => Boolean(db.prepare("SELECT 1 FROM crumbs WHERE owner_id = ? AND slug = ? AND trashed_at IS NULL").get(user.id, a.slug));
 		if (single(app) && taken(app)) throw new HttpError(409, `${app.name} is one per person, and you already have yours`);
 		// The app can change while the site is being made (an update moves every
-		// crumb it knows of to new code, but not one that is not saved yet; an
-		// uninstall may remove the app). The row is only saved, in the same
+		// crumb it knows of to new code, and a change of mode to another node, but
+		// not one that is not saved yet; an uninstall may remove the app). The row is only saved, in the same
 		// synchronous step, once the app is still the one the site was made from.
 		let current = app;
 		let version = String(app.code_version);
+		let node = moves.nodeOf(app);
 		let settled = false;
+		const made = new Set([node]);
 		try {
 			for (let attempt = 0; attempt < 5 && !settled; attempt++) {
-				await celld.deployCrumb(host, version, manifestOf(current).egress ?? []);
+				made.add(node);
+				await node.celld.deployCrumb(host, version, manifestOf(current).egress ?? []);
 				const latest = q.app.get(app.slug);
 				if (!latest) throw new HttpError(409, `${app.name} was uninstalled while the item was being made`);
 				current = latest;
 				if (single(latest) && taken(latest)) throw new HttpError(409, `${app.name} is one per person, and you already have yours`);
-				if (String(latest.code_version) === version) {
+				if (String(latest.code_version) === version && latest.node === node.mode) {
 					// The limit was checked before the awaits above; check it again where it counts.
 					if (Number(db.prepare("SELECT COUNT(*) AS n FROM crumbs WHERE owner_id = ?").get(user.id)?.n ?? 0) >= MAX_CRUMBS_PER_USER) {
 						throw new HttpError(403, `you can have at most ${MAX_CRUMBS_PER_USER} crumbs`);
 					}
 					const name = String(title).trim().slice(0, 80) || (single(latest) ? latest.name : `Untitled ${latest.name}`);
-					db.prepare("INSERT INTO crumbs (id, slug, title, owner_id, code_version, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, latest.slug, name, user.id, version, now());
+					tx(() => {
+						db.prepare("INSERT INTO crumbs (id, slug, title, owner_id, code_version, created_at, node) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, latest.slug, name, user.id, version, now(), node.mode);
+						placement.mark();
+					});
 					settled = true;
 				} else {
 					version = String(latest.code_version);
+					node = moves.nodeOf(latest);
 				}
 			}
 			if (!settled) throw new HttpError(409, `${app.name} kept changing while the item was being made; try again`);
-		} catch (err) {
-			await celld.deleteSite(host).catch(() => {});
-			throw err;
+		} finally {
+			for (const other of made) if (!settled || other !== node) await other.celld.deleteSite(host).catch(() => {});
 		}
 		crumbsChanged();
 		return q.crumb.get(id);
@@ -801,7 +838,7 @@ export function createCore(options: CoreOptions = {}) {
 	// dump of the crumb's objects: every table, row and stored key, so it works for
 	// every app, whether or not the app has an export of its own.
 	const tempFiles = new Set(); // in use: housekeeping leaves them alone
-	const restoring = new Set(); // crumb ids: the proxy holds their traffic meanwhile
+	const restoring = new Set<string>(); // crumb ids (restored, reset or moved): the proxy holds their traffic meanwhile
 	const isRestoring = (id) => restoring.has(id);
 
 	function tempFile(kind) {
@@ -831,7 +868,7 @@ export function createCore(options: CoreOptions = {}) {
 				at: now(),
 			};
 			writeFileSync(file, `${JSON.stringify(header)}\n`, { mode: 0o600 });
-			const totals = await celld.dumpTo(crumbHost(crumb.id), file);
+			const totals = await moves.nodeOf(crumb).celld.dumpTo(crumbHost(crumb.id), file);
 			return { file, header, totals };
 		} catch (err) {
 			releaseTemp(file);
@@ -877,7 +914,8 @@ export function createCore(options: CoreOptions = {}) {
 		if (!app) throw new HttpError(409, "the app of this item is not installed");
 		const { header, offset } = readBackupHeader(file);
 		checkBackupFor(header, app);
-		if (restoring.has(crumb.id)) throw new HttpError(409, "this item is already being restored");
+		if (restoring.has(crumb.id)) throw new HttpError(409, "this item is already being restored or moved");
+		const { celld } = moves.nodeOf(crumb);
 		const host = crumbHost(crumb.id);
 		restoring.add(crumb.id);
 		const safety = tempFile("before-restore");
@@ -912,7 +950,8 @@ export function createCore(options: CoreOptions = {}) {
 	async function resetCrumb(crumb) {
 		const app = q.app.get(crumb.slug);
 		if (!app) throw new HttpError(409, "the app of this item is not installed");
-		if (restoring.has(crumb.id)) throw new HttpError(409, "this item is already being restored or reset");
+		if (restoring.has(crumb.id)) throw new HttpError(409, "this item is already being restored, reset or moved");
+		const { celld } = moves.nodeOf(crumb);
 		const host = crumbHost(crumb.id);
 		const egress = manifestOf(app).egress ?? [];
 		restoring.add(crumb.id);
@@ -970,11 +1009,14 @@ export function createCore(options: CoreOptions = {}) {
 	}
 
 	async function purgeCrumb(crumb) {
-		// A restore or reset is rewriting this item's site: deleting it now would
+		// A restore, reset or move is rewriting this item's site: deleting it now would
 		// leave the operation to recreate a site nothing points at.
-		if (restoring.has(crumb.id)) throw new HttpError(409, "this item is being restored or reset right now; try again in a moment");
-		await celld.deleteSite(crumbHost(crumb.id));
-		db.prepare("DELETE FROM crumbs WHERE id = ?").run(crumb.id);
+		if (restoring.has(crumb.id)) throw new HttpError(409, "this item is being restored, reset or moved right now; try again in a moment");
+		await moves.nodeOf(crumb).celld.deleteSite(crumbHost(crumb.id));
+		tx(() => {
+			db.prepare("DELETE FROM crumbs WHERE id = ?").run(crumb.id);
+			placement.mark();
+		});
 		portHooks.close(crumb.id);
 		crumbsChanged();
 	}
@@ -994,7 +1036,7 @@ export function createCore(options: CoreOptions = {}) {
 	async function uninstall(slug, { deleteItems = false } = {}) {
 		const app = q.app.get(slug);
 		if (!app) throw new HttpError(404, "that app is not installed");
-		if (installing.has(slug) || installingSlugs.has(slug)) throw new HttpError(409, `${app.name} is being installed or updated right now`);
+		if (installing.has(slug) || installingSlugs.has(slug)) throw new HttpError(409, `${app.name} is being installed, updated or moved right now`);
 		const crumbs = db.prepare("SELECT * FROM crumbs WHERE slug = ?").all(slug);
 		if (crumbs.length && !deleteItems) {
 			throw new HttpError(409, `${app.name} still has ${crumbs.length} item${crumbs.length === 1 ? "" : "s"} (including the trash)`);
@@ -1009,9 +1051,33 @@ export function createCore(options: CoreOptions = {}) {
 			}
 		}
 		if (failed.length) throw new HttpError(502, `${failed.length} item${failed.length === 1 ? "" : "s"} could not be deleted; ${app.name} stays installed, try again`);
-		db.prepare("DELETE FROM apps WHERE slug = ?").run(slug);
+		tx(() => {
+			db.prepare("DELETE FROM apps WHERE slug = ?").run(slug);
+			placement.mark();
+		});
 		return { deleted: crumbs.length };
 	}
+
+	// --- where apps run ---------------------------------------------------------------
+	const moves = createMoves({
+		db,
+		tx,
+		q,
+		nodes,
+		inflight,
+		placement,
+		held: restoring,
+		busyApps: installingSlugs,
+		crumbHost,
+		probeHost: () => `${config.crumbPrefix}probe-${randomId(8)}.${config.crumbDomain}`,
+		egressOf: (app) => manifestOf(app).egress ?? [],
+		storeForApp,
+		storeIdOf: async (app) => app.store_id ?? (await legacyStoreId(app.slug)),
+		tempFile,
+		releaseTemp,
+		tmpDir,
+		HttpError,
+	});
 
 	// --- tickets and crumb sessions ----------------------------------------------------
 	/** Home mode: the crumb's port, given out on first use and kept. */
@@ -1096,8 +1162,9 @@ export function createCore(options: CoreOptions = {}) {
 				console.error(`hamstr: purging crumb ${crumb.id} failed`, err.message);
 			}
 		}
+		await moves.cleanStale();
 		for (const name of readdirSync(tmpDir)) {
-			if (!installing.size && !tempFiles.has(join(tmpDir, name))) rmSync(join(tmpDir, name), { recursive: true, force: true });
+			if (!installing.size && !installingSlugs.size && !tempFiles.has(join(tmpDir, name))) rmSync(join(tmpDir, name), { recursive: true, force: true });
 		}
 	}
 
@@ -1110,7 +1177,7 @@ export function createCore(options: CoreOptions = {}) {
 			const app = q.app.get(crumb.slug);
 			if (!app) continue;
 			try {
-				await celld.deployCrumb(crumbHost(crumb.id), String(crumb.code_version), manifestOf(app).egress ?? []);
+				await moves.nodeOf(crumb).celld.deployCrumb(crumbHost(crumb.id), String(crumb.code_version), manifestOf(app).egress ?? []);
 			} catch (err) {
 				console.error(`hamstr: ensuring site for crumb ${crumb.id} failed`, err.message);
 			}
@@ -1128,17 +1195,22 @@ export function createCore(options: CoreOptions = {}) {
 	// Apps installed before namespaces learn their <publisher>/<app> from the store.
 	if (activeStore()) later(2000, () => backfillStoreIds(), "backfilling store ids");
 	// Covers restarts and the grains→crumbs host rename. Idempotent when already current.
-	later(1500, () => ensureCrumbSites(), "ensuring crumb sites");
+	later(1500, () => ensureCrumbSites().then(() => moves.resume()), "ensuring crumb sites");
 
 	return {
 		NAME,
 		config,
 		db,
-		celld,
+		nodeOf: moves.nodeOf,
+		moveApp: moves.moveApp,
+		resumeMoves: moves.resume,
+		/** The modes a new app can be installed in; the first is the default. */
+		modes: nodes.isolated ? ["isolated", "normal"] : ["normal"],
+		isolationGap: nodes.isolated ? config.isolationGap : null,
+		trackRequest: inflight.track,
 		accounts,
 		seededProvider: seeded,
 		tmpDir,
-		sitesApi,
 		shellOrigin,
 		crumbHost,
 		crumbOrigin,

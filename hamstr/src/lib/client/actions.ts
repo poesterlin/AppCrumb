@@ -3,7 +3,7 @@
 import { goto, invalidateAll } from "$app/navigation";
 import { api } from "./api.ts";
 import { downloadBackup, downloadCrumb } from "./download.ts";
-import { askImport, askManage, askUninstall, oops, toast } from "./ui.svelte.ts";
+import { askImport, askManage, askMode, askUninstall, oops, toast } from "./ui.svelte.ts";
 
 /** Open an app: a single-instance app goes straight into its one item. */
 export async function openApp(app) {
@@ -62,6 +62,7 @@ export function appMenu(app, { admin = false, here = "" } = {}) {
 		{ label: "All items", icon: "grid", hidden: !many || here === "app", separator: true, onclick: () => goto(`/a/${app.slug}`) },
 		{ label: "Import a backup…", icon: "upload", hidden: !many, separator: here === "app", onclick: () => askImport(app) },
 		{ label: "View in Store", icon: "info", hidden: here === "store", separator: !many || here === "app", onclick: () => goto(`/store/${app.storeId ?? app.slug}`) },
+		{ label: "Where it runs…", icon: "lock", hidden: !admin || app.modes.length < 2, onclick: () => askMode(app) },
 		{ label: "Uninstall…", icon: "trash", danger: true, separator: true, hidden: !admin, onclick: () => askUninstall(app) },
 	];
 }

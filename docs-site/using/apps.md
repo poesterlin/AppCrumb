@@ -2,8 +2,8 @@
 
 ::: warning Run apps you trust
 The runtime does not yet claim to sandbox deliberately hostile apps; that is a goal. The official store moderates its
-catalog, which lowers the risk, but moderation is not containment. Keep backups, and use a separate node if you need
-to run code you do not trust.
+catalog, which lowers the risk, but moderation is not containment. Keep backups, and run apps you are unsure about
+[isolated](#where-an-app-runs).
 :::
 
 ## Getting an app
@@ -13,6 +13,24 @@ every home screen.
 
 A non-admin cannot install for the whole install. Apps are not per-person: the code is shared, while every crumb's
 data is private.
+
+## Where an app runs
+
+When an admin gets an app, Hamstr asks where it should run:
+
+| Mode | Runs | For |
+| --- | --- | --- |
+| **Isolated** (the default) | in a separate process with its own storage, keys and user | apps you do not fully trust |
+| **Normal** | together with your other normal apps and your own sites | apps you trust |
+
+An isolated app that breaks out of its sandbox cannot read your normal apps' data. It could still reach the other
+isolated apps, which share that process. [Security](/reference/security#isolated-apps) has the details, and what is
+weaker on Home Assistant.
+
+Apps you had before version 0.4.0 stay normal. To change an app, open its **⋯** menu and pick **Where it runs…**. All
+its items move with their data, everyone's and the trash included. Each one is unavailable for a moment while it is
+copied, and its old copy is only deleted once the new one is complete. An item that cannot be moved keeps working where
+it is; try again from the same menu.
 
 ## Making a crumb
 

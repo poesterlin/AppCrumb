@@ -110,7 +110,7 @@ install over a site it did not create (unless `--replace`), both the CLI and
 Hamstr refuse a release without a published SHA-256, and Hamstr asks an admin
 before granting an app internet access. The hash comes
 from the same store as the bundle, so it detects corruption, not a malicious
-store. Real separation needs a second node (the `celld-demo` pattern). Router
+store. Real separation needs a second node: see "Isolated apps". Router
 quotas cannot close items 1 and 2: Durable Object writes and isolate memory
 never pass through the router. Numbers here were measured on the development
 VM (10 vCPU, 8 GB node limit); treat them as orders of magnitude.
@@ -214,6 +214,27 @@ included. The router strips the header before site code runs, on every site.
 This is what lets [Hamstr](../hamstr/README.md) hand apps identity headers they
 can trust: another container on the bridge cannot reach a crumb directly or
 forge them. Without `PROXY_TOKEN` crumb sites answer nobody.
+
+## Isolated apps
+
+Hamstr can run apps on a second celld node (compose profile `isolated`; built into
+the appliance). It has its own process, store, S3 keys, admin, read and proxy
+tokens and volumes, and no `AUTH_KEY`. Hamstr refuses to start if the two nodes
+share a token. So a break out of an isolate there gets the other isolated apps and
+nothing of the main node's. New apps are isolated by default.
+
+- **Compose:** a container of its own on a network of its own, shared only with
+  Hamstr. From inside it, `s3`, `celld` and `admin.internal` do not resolve; it
+  reaches its own store, Hamstr's front door (which asks for sign-in) and whatever
+  the host's network allows, such as the LAN.
+- **Appliance:** a user of its own in the same container. Both nodes share the
+  loopback interface, and celld's operator listener has no authentication, so
+  `appliance/connect-only.pl` limits each node to its own ports, 53 and 443. That
+  needs Landlock's network rules (Linux 6.7). Where they are missing (Home
+  Assistant OS), an escape can still cross over through the operator port, and
+  Hamstr says so in the dialog.
+- **Not covered:** isolated apps among themselves, a kernel exploit, and using up
+  shared memory, CPU or disk.
 
 ## Home mode (no sign-in)
 

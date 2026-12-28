@@ -143,13 +143,13 @@ function foreignCookies(core, value: string): string {
 const isReserved = (key: string) => HOP_BY_HOP.has(key) || key === "host" || key.startsWith("x-hamstr-") || key === "x-celld-proxy-token" || key === "x-forwarded-host";
 
 /** The identity and routing headers Hamstr adds for celld. */
-function identityHeaders(core, crumb, visitor): Record<string, any> {
+function identityHeaders(core, crumb, visitor, proxyToken: string): Record<string, any> {
 	const host = core.crumbHost(crumb.id);
 	return {
 		host,
 		"x-forwarded-proto": core.config.scheme,
 		"x-forwarded-host": host,
-		"x-celld-proxy-token": core.config.proxyToken,
+		"x-celld-proxy-token": proxyToken,
 		"x-hamstr-crumb-id": crumb.id,
 		"x-hamstr-session-id": visitor.gs.public_id,
 		"x-hamstr-permissions": visitor.access.permissions.join(","),
@@ -161,7 +161,7 @@ function identityHeaders(core, crumb, visitor): Record<string, any> {
 
 /** Request headers for celld. Identity comes only from Hamstr: drop anything the
  *  browser sent under our header prefix, and the crumb session cookie itself. */
-function upstreamHeaders(core, request, crumb, visitor): Record<string, any> {
+function upstreamHeaders(core, request, crumb, visitor, proxyToken: string): Record<string, any> {
 	const headers: Record<string, any> = {};
 	for (const [key, value] of request.headers) if (!isReserved(key)) headers[key] = value;
 	if (headers.cookie !== undefined) {
@@ -169,7 +169,7 @@ function upstreamHeaders(core, request, crumb, visitor): Record<string, any> {
 		if (kept) headers.cookie = kept;
 		else delete headers.cookie;
 	}
-	return Object.assign(headers, identityHeaders(core, crumb, visitor));
+	return Object.assign(headers, identityHeaders(core, crumb, visitor, proxyToken));
 }
 
 /** A crumb may set cookies for itself only: never for the parent domain (other
@@ -203,8 +203,9 @@ export async function crumbRequest(event: any, crumbId: string): Promise<Respons
 	const crumb = core.q.crumb.get(crumbId);
 	if (!crumb || crumb.trashed_at) return text(404, "No such crumb\n");
 	const shellOrigin = shellOriginFor(core, event);
-	// Mid-restore the data is half old, half new: nobody gets to see or change it.
-	if (core.isRestoring(crumb.id)) return crumbNotice(core, 503, crumb, "This item is being restored from a backup. Reload in a moment.", shellOrigin);
+	// Mid-restore the data is half old, half new, and what is written during a move
+	// would be lost: nobody gets to see or change it.
+	if (core.isRestoring(crumb.id)) return crumbNotice(core, 503, crumb, "This item is being restored or moved. Reload in a moment.", shellOrigin);
 
 	const rawPath = event.url.pathname + event.url.search;
 	const pathname = event.url.pathname;
@@ -214,9 +215,15 @@ export async function crumbRequest(event: any, crumbId: string): Promise<Respons
 
 	const visitor = core.crumbVisitor(request, crumb);
 	if (!visitor) return unauthenticated(core, event, crumb, shellOrigin);
+	let node;
+	try {
+		node = core.nodeOf(crumb);
+	} catch {
+		return crumbNotice(core, 503, crumb, "This app runs isolated, and that part of this Hamstr is switched off.", shellOrigin);
+	}
 	const app = core.q.app.get(crumb.slug);
 	const egress: string[] = app ? (core.manifestOf(app).egress ?? []) : [];
-	const headers = upstreamHeaders(core, request, crumb, visitor);
+	const headers = upstreamHeaders(core, request, crumb, visitor, node.proxyToken);
 
 	let resolveUpstream: (response: Response) => void;
 	let rejectUpstream: (error: unknown) => void;
@@ -225,7 +232,7 @@ export async function crumbRequest(event: any, crumbId: string): Promise<Respons
 		rejectUpstream = rejectPromise;
 	});
 	const upstream = httpRequest(
-		{ hostname: core.sitesApi.hostname, port: core.sitesApi.port || 80, path: rawPath, method: request.method, headers, timeout: 120_000 },
+		{ hostname: node.sites.hostname, port: node.sites.port || 80, path: rawPath, method: request.method, headers, timeout: 120_000 },
 		(up) => {
 			const out = responseHeaders(core, up, egress, shellOrigin);
 			const status = up.statusCode ?? 502;
@@ -243,6 +250,7 @@ export async function crumbRequest(event: any, crumbId: string): Promise<Respons
 	);
 	upstream.on("timeout", () => upstream.destroy(new Error("timeout")));
 	upstream.on("error", (err) => rejectUpstream(err));
+	upstream.on("close", core.trackRequest(crumb.id, () => upstream.destroy()));
 	if (request.body) {
 		Readable.fromWeb(request.body).pipe(upstream);
 	} else {
@@ -285,12 +293,13 @@ function extensionFor(type, disposition) {
  */
 export function crumbExport(core, crumb, user, path) {
 	const host = core.crumbHost(crumb.id);
+	const node = core.nodeOf(crumb);
 	const headers = {
 		host,
 		accept: "*/*",
 		"x-forwarded-proto": core.config.scheme,
 		"x-forwarded-host": host,
-		"x-celld-proxy-token": core.config.proxyToken,
+		"x-celld-proxy-token": node.proxyToken,
 		"x-hamstr-crumb-id": crumb.id,
 		"x-hamstr-session-id": core.randomId(16),
 		"x-hamstr-permissions": core.accessFor(crumb, { userId: user.id }).permissions.join(","),
@@ -302,7 +311,7 @@ export function crumbExport(core, crumb, user, path) {
 	return new Promise((resolvePromise) => {
 		const fail = (status, error) => resolvePromise(Response.json({ error }, { status, headers: { "cache-control": "no-store" } }));
 		const upstream = httpRequest(
-			{ hostname: core.sitesApi.hostname, port: core.sitesApi.port || 80, path, method: "GET", headers, timeout: 120_000 },
+			{ hostname: node.sites.hostname, port: node.sites.port || 80, path, method: "GET", headers, timeout: 120_000 },
 			(up) => {
 				if (up.statusCode !== 200) {
 					up.resume();

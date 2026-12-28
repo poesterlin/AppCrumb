@@ -1,7 +1,7 @@
 <script>
 	import { invalidateAll } from "$app/navigation";
 	import { page } from "$app/state";
-	import { install, latestRelease, newDevices, newHosts } from "#lib/client/install.ts";
+	import { install, latestRelease, newDevices, newHosts, questions } from "#lib/client/install.ts";
 	import { askUninstall, oops, toast } from "#lib/client/ui.svelte.ts";
 	import { appMenu, openApp } from "#lib/client/actions.ts";
 	import { ICON, sized } from "@hamstr/ui/icons.ts";
@@ -34,6 +34,7 @@
 		internetChip(manifest, "this Hamstr"),
 		manifest?.export && { label: "Exports data" },
 		installed && { label: `Installed${installed.version !== latest?.version ? ` · v${installed.version}` : ""}`, tone: "accent" },
+		installed?.mode === "isolated" && { label: "Isolated", title: "Runs in a separate process with its own storage, away from the normal apps" },
 	].filter(Boolean));
 	const releaseBadges = (release) => [
 		installed?.version === release.version && { label: "Installed", tone: "ok" },
@@ -47,17 +48,14 @@
 
 	async function get(release, update = Boolean(installed)) {
 		if (busy || !release) return;
-		const added = newHosts(release, installed);
-		const addedDevices = newDevices(release, installed);
-		const egress = release.manifest?.egress ?? [];
-		const devices = release.manifest?.devices ?? [];
-		if (added.length || addedDevices.length) return void (consent = { release, update, name: app.name, app, version: release.version, egress, added, devices, addedDevices });
+		const ask = questions({ release, app, installed, update, modes: data.modes });
+		if (ask) return void (consent = ask);
 		await run(release, update, false);
 	}
-	async function run(release, update, allowEgress) {
+	async function run(release, update, allowEgress, mode = undefined) {
 		busy = release.version;
 		try {
-			await install({ id: listing?.id ?? installed?.storeId ?? app.slug, version: release.version, name: app.name, update, allowEgress });
+			await install({ id: listing?.id ?? installed?.storeId ?? app.slug, version: release.version, name: app.name, update, allowEgress, mode });
 			consent = null;
 			await invalidateAll();
 		} catch (err) {
@@ -159,6 +157,7 @@
 							<p class="dim small flush">
 								Installed {shortDate(installed.installedAt)}{installed.updatedAt !== installed.installedAt ? `, updated ${shortDate(installed.updatedAt)}` : ""}.
 								{installed.instances === "single" ? "Everyone gets one, opened straight from Home." : `You have ${plural(installed.mine, "item")}; ${plural(installed.crumbs, "item")} in total, including the trash.`}
+								{#if installed.mode === "isolated"}It runs isolated, away from the normal apps.{/if}
 							</p>
 						</div>
 					{/if}
@@ -210,6 +209,6 @@
 {/if}
 
 {#if consent}
-	<ConsentModal {consent} busy={busy === consent.version} onclose={() => (consent = null)} onallow={() => run(consent.release, consent.update, true)} />
+	<ConsentModal {consent} busy={busy === consent.version} onclose={() => (consent = null)} onallow={(mode) => run(consent.release, consent.update, true, mode)} />
 {/if}
 

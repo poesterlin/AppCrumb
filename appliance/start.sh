@@ -1,6 +1,6 @@
 #!/bin/bash
-# Supervisor: S3 store, the celld node (which deploys the router), the names
-# agent's first certificate, then Hamstr and Caddy. If any of them exits, the
+# Supervisor: S3 store and celld node (which deploys the router), the same again
+# for isolated apps, the names agent's first certificate, then Hamstr and Caddy. If any of them exits, the
 # rest are stopped and the container exits, so the restart policy (Docker,
 # Home Assistant's watchdog) restarts it as a whole.
 #
@@ -12,11 +12,11 @@ set -euo pipefail
 umask 077
 : "${SEPARATE_USERS:=0}"
 make_run_dir
-[ "$SEPARATE_USERS" = 1 ] || mkdir -p /data/s3 /data/celld /data/hamstr /data/tailscale /data/caddy
+[ "$SEPARATE_USERS" = 1 ] || mkdir -p /data/s3 /data/celld /data/s3-isolated /data/celld-isolated /data/hamstr /data/tailscale /data/caddy
 
 # First start: generate every secret; later starts reuse them.
+rnd() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 if [ ! -s /data/secrets.env ]; then
-	rnd() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 	{
 		echo "S3_ACCESS_KEY=$(rnd | cut -c1-20)"
 		echo "S3_SECRET_KEY=$(rnd)"
@@ -28,6 +28,18 @@ if [ ! -s /data/secrets.env ]; then
 	} > /data/secrets.env.tmp
 	mv /data/secrets.env.tmp /data/secrets.env
 	log "generated secrets in /data/secrets.env"
+fi
+# The isolated node's, added to installs from before it existed.
+if ! grep -q '^ISOLATED_PROXY_TOKEN=' /data/secrets.env; then
+	{
+		cat /data/secrets.env
+		echo "ISOLATED_S3_ACCESS_KEY=$(rnd | cut -c1-20)"
+		echo "ISOLATED_S3_SECRET_KEY=$(rnd)"
+		echo "ISOLATED_ADMIN_TOKEN=$(rnd)"
+		echo "ISOLATED_READ_TOKEN=$(rnd)"
+		echo "ISOLATED_PROXY_TOKEN=$(rnd)"
+	} > /data/secrets.env.tmp
+	mv /data/secrets.env.tmp /data/secrets.env
 fi
 set -a; . /data/secrets.env; set +a
 
@@ -56,27 +68,51 @@ domain) export HOSTNAME_MODE=domain ;;
 *) log "TLS_MODE must be off, names or domain"; exit 1 ;;
 esac
 
+# A second store and node, for the apps that run isolated. On unless switched off.
+case "${HAMSTR_ISOLATED_APPS:-on}" in
+1 | on | true | yes) ISOLATED_APPS=1; : > "$RUN_DIR/isolated" ;;
+0 | off | false | no) ISOLATED_APPS=0; log "no node for isolated apps (HAMSTR_ISOLATED_APPS)" ;;
+*) log "HAMSTR_ISOLATED_APPS must be on or off"; exit 1 ;;
+esac
+# Whether the nodes can be kept away from the other services' ports (connect-only.pl).
+LIMIT_CONNECTIONS=0
+if perl /app/connect-only.pl --check; then LIMIT_CONNECTIONS=1; else log "this kernel can't limit connections (needs Landlock, Linux 6.7): code that breaks out of celld could reach the other services' ports"; fi
+# What is missing from the separation, for Hamstr to tell.
+if [ "$SEPARATE_USERS" != 1 ]; then ISOLATION_GAP=user; elif [ "$LIMIT_CONNECTIONS" != 1 ]; then ISOLATION_GAP=network; else ISOLATION_GAP=; fi
+
 pids=()
 stop() {
 	log "stopping"
 	# Front first, the store last: celld drains (about 15 s) and still writes.
-	for name in caddy agent hamstr tailscaled celld s3; do
-		eval "pid=\${pid_$name:-}"
-		[ -n "$pid" ] || continue
+	# The two nodes (and stores) stop side by side, or their drains would add up.
+	for names in caddy agent hamstr tailscaled "celld celld_isolated" "s3 s3_isolated"; do
 		t0=$SECONDS
-		kill -TERM "$pid" 2>/dev/null || true
-		while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-		log "$name stopped after $((SECONDS - t0)) s"
+		for name in $names; do
+			eval "pid=\${pid_$name:-}"
+			[ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
+		done
+		for name in $names; do
+			eval "pid=\${pid_$name:-}"
+			[ -n "$pid" ] || continue
+			while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+			log "$name stopped after $((SECONDS - t0)) s"
+		done
 	done
 }
 trap 'stop; exit 0' TERM INT
 
-(
-	export ROOT_ACCESS_KEY_ID=$S3_ACCESS_KEY ROOT_SECRET_ACCESS_KEY=$S3_SECRET_KEY VGW_FSYNC="${S3_FSYNC:-true}"
+# s3_store <user> <dir> <port> <access key> <secret key>. Replaces the shell it runs in.
+s3_store() {
+	export ROOT_ACCESS_KEY_ID=$4 ROOT_SECRET_ACCESS_KEY=$5 VGW_FSYNC="${S3_FSYNC:-true}"
 	keep_env 'ROOT_ACCESS_KEY_ID|ROOT_SECRET_ACCESS_KEY|VGW_.*'
-	exec_as s3 versitygw --quiet --port "127.0.0.1:$S3_PORT" posix /data/s3
-) &
+	exec_as "$1" versitygw --quiet --port "127.0.0.1:$3" posix "$2"
+}
+(s3_store s3 /data/s3 "$S3_PORT" "$S3_ACCESS_KEY" "$S3_SECRET_KEY") &
 pid_s3=$!; pids+=("$pid_s3")
+if [ "$ISOLATED_APPS" = 1 ]; then
+	(s3_store s3_isolated /data/s3-isolated "$ISOLATED_S3_PORT" "$ISOLATED_S3_ACCESS_KEY" "$ISOLATED_S3_SECRET_KEY") &
+	pid_s3_isolated=$!; pids+=("$pid_s3_isolated")
+fi
 
 # --- Certificate (TLS_MODE names / domain) ------------------------------------
 # The names agent registers (names) or uses DOMAIN at DNS_PROVIDER (domain) and
@@ -84,7 +120,8 @@ pid_s3=$!; pids+=("$pid_s3")
 # keeps the rest, since every DNS provider has its own variables.
 # Replaces the shell it runs in: call it in a subshell.
 agent() {
-	unset S3_ACCESS_KEY S3_SECRET_KEY ADMIN_TOKEN READ_TOKEN PROXY_TOKEN HAMSTR_SECRET AUTH_KEY OIDC_CLIENT_SECRET
+	unset S3_ACCESS_KEY S3_SECRET_KEY ADMIN_TOKEN READ_TOKEN PROXY_TOKEN HAMSTR_SECRET AUTH_KEY OIDC_CLIENT_SECRET \
+		ISOLATED_S3_ACCESS_KEY ISOLATED_S3_SECRET_KEY ISOLATED_ADMIN_TOKEN ISOLATED_READ_TOKEN ISOLATED_PROXY_TOKEN
 	export HAMSTR_DATA=/data LEGO_BIN=lego TLS_GROUP_READ=$SEPARATE_USERS
 	exec_as names node /app/names/agent.ts "$@"
 }
@@ -125,28 +162,55 @@ export HAMSTR_STORE="${HAMSTR_STORE:-https://appcrumb.store}"
 export HAMSTR_STORE_PUBLIC="${HAMSTR_STORE_PUBLIC:-$HAMSTR_STORE}"
 case "$HAMSTR_HOST" in "$ADMIN_HOST") log "HAMSTR_HOST must not be $ADMIN_HOST"; exit 1 ;; esac
 
-# --- celld node -------------------------------------------------------------
+# --- celld nodes ------------------------------------------------------------
+# celld_node <user> <data dir> <s3 port> <port> <internal port>, with this node's
+# credentials in the environment. Replaces the shell it runs in.
 # celld's info log is a few lines a second of routine; CELLD_LOG=info for them.
-(
+celld_node() {
+	local s3_port=$3 port=$4 internal_port=$5 ports proxy
+	export CELLD_WATCH=$2
+	# Its store, its own operator API, DNS over TCP, the internet; and an HTTP proxy, if one is set.
+	ports=$s3_port,$internal_port,53,443
+	for proxy in "${HTTPS_PROXY:-}" "${https_proxy:-}" "${ALL_PROXY:-}" "${all_proxy:-}"; do
+		[[ ! $proxy =~ :([0-9]+)/?$ ]] || ports+=,${BASH_REMATCH[1]}
+	done
 	export RUST_LOG="${CELLD_LOG:-warn}" \
-		CELLD_BUCKET=s3://celld S3_ENDPOINT="http://127.0.0.1:$S3_PORT" AWS_REGION=us-east-1 \
-		CELLD_LISTEN="127.0.0.1:$CELLD_PORT" CELLD_INTERNAL_LISTEN="127.0.0.1:$CELLD_INTERNAL_PORT" \
-		AWS_ACCESS_KEY_ID=$S3_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$S3_SECRET_KEY \
-		AUTH_URL="${AUTH_URL:-$HAMSTR_SCHEME://$HAMSTR_HOST/auth}" \
+		CELLD_BUCKET=s3://celld S3_ENDPOINT="http://127.0.0.1:$s3_port" AWS_REGION=us-east-1 \
+		CELLD_LISTEN="127.0.0.1:$port" CELLD_INTERNAL_LISTEN="127.0.0.1:$internal_port" \
 		SITE_MAX_INFLIGHT="${SITE_MAX_INFLIGHT:-128}" SITE_MAX_OBJECTS="${SITE_MAX_OBJECTS:-1000}" \
 		SITE_MAX_SUBREQUESTS="${SITE_MAX_SUBREQUESTS:-1000}" \
 		CELLD_LTX_RETENTION_SECS="${CELLD_LTX_RETENTION_SECS:-3600}" \
 		CELLD_V8_HEAP_LIMIT_MB="${CELLD_V8_HEAP_LIMIT_MB:-256}"
 	keep_env 'RUST_.*|CELLD_.*|SITE_.*|S3_ENDPOINT|AWS_.*|ADMIN_(HOST|TOKEN)|READ_TOKEN|PROXY_(TOKEN|SITE_PREFIX)|AUTH_(URL|KEY)'
-	exec_as celld /app/entrypoint.sh
+	exec_connect_only "$1" "$ports" /app/entrypoint.sh
+}
+(
+	export AWS_ACCESS_KEY_ID=$S3_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$S3_SECRET_KEY \
+		AUTH_URL="${AUTH_URL:-$HAMSTR_SCHEME://$HAMSTR_HOST/auth}"
+	celld_node celld /data/celld "$S3_PORT" "$CELLD_PORT" "$CELLD_INTERNAL_PORT"
 ) &
 pid_celld=$!; pids+=("$pid_celld")
+if [ "$ISOLATED_APPS" = 1 ]; then
+	(
+		# Its own keys and tokens. No sign-in key: it serves Hamstr's crumbs only.
+		export AWS_ACCESS_KEY_ID=$ISOLATED_S3_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$ISOLATED_S3_SECRET_KEY \
+			ADMIN_TOKEN=$ISOLATED_ADMIN_TOKEN READ_TOKEN=$ISOLATED_READ_TOKEN PROXY_TOKEN=$ISOLATED_PROXY_TOKEN
+		unset AUTH_KEY AUTH_URL
+		celld_node celld_isolated /data/celld-isolated "$ISOLATED_S3_PORT" "$ISOLATED_CELLD_PORT" "$ISOLATED_CELLD_INTERNAL_PORT"
+	) &
+	pid_celld_isolated=$!; pids+=("$pid_celld_isolated")
+fi
 
-until curl -fsS -o /dev/null "http://127.0.0.1:$CELLD_PORT/.well-known/celld/health" 2>/dev/null; do
-	kill -0 "$pid_celld" 2>/dev/null || { log "celld exited during start"; stop; exit 1; }
-	sleep 1
-done
-log "celld is up"
+# wait_for_node <name> <pid> <port>
+wait_for_node() {
+	until curl -fsS -o /dev/null "http://127.0.0.1:$3/.well-known/celld/health" 2>/dev/null; do
+		kill -0 "$2" 2>/dev/null || { log "$1 exited during start"; stop; exit 1; }
+		sleep 1
+	done
+	log "$1 is up"
+}
+wait_for_node celld "$pid_celld" "$CELLD_PORT"
+[ "$ISOLATED_APPS" != 1 ] || wait_for_node "celld (isolated apps)" "$pid_celld_isolated" "$ISOLATED_CELLD_PORT"
 
 # --- Tailscale (home mode) ---------------------------------------------------
 # Logged out and idle until an admin connects a tailnet in Settings → Addresses;
@@ -170,8 +234,9 @@ fi
 	cd /app
 	export PORT=$HAMSTR_PORT HOST=127.0.0.1 HAMSTR_DATA=/data/hamstr \
 		HAMSTR_TAILSCALE_SOCKET="$TAILSCALE_SOCKET" \
-		CELLD_ADMIN_API="http://127.0.0.1:$CELLD_PORT"
-	keep_env 'HAMSTR_.*|OIDC_.*|ADMIN_(HOST|TOKEN)|PROXY_TOKEN|AUTH_KEY|CELLD_(ADMIN|SITES)_API|PORT|HOST|ORIGIN|(PROTOCOL|HOST|PORT|ADDRESS)_HEADER|XFF_DEPTH|BODY_SIZE_LIMIT|(SHUTDOWN|IDLE)_TIMEOUT'
+		CELLD_ADMIN_API="http://127.0.0.1:$CELLD_PORT" HAMSTR_ISOLATION_GAP=$ISOLATION_GAP
+	[ "$ISOLATED_APPS" != 1 ] || export CELLD_ISOLATED_API="http://127.0.0.1:$ISOLATED_CELLD_PORT"
+	keep_env 'HAMSTR_.*|OIDC_.*|ADMIN_(HOST|TOKEN)|PROXY_TOKEN|ISOLATED_(ADMIN|PROXY)_TOKEN|AUTH_KEY|CELLD_(ADMIN|SITES|ISOLATED|ISOLATED_SITES)_API|PORT|HOST|ORIGIN|(PROTOCOL|HOST|PORT|ADDRESS)_HEADER|XFF_DEPTH|BODY_SIZE_LIMIT|(SHUTDOWN|IDLE)_TIMEOUT'
 	exec_as hamstr node hamstr/server.ts
 ) &
 pid_hamstr=$!; pids+=("$pid_hamstr")

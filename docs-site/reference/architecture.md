@@ -16,6 +16,9 @@
                        VersityGW :47170 (S3 on /data/s3)
 ```
 
+A second celld (:47280) with its own VersityGW (:47270) runs the [isolated apps](/using/apps#where-an-app-runs). Only
+Hamstr talks to it.
+
 Everything except Caddy listens on loopback. `run.sh` gives each service's folder in `/data` to that service's own
 user, `start.sh` starts the processes as those users in order and stops them in reverse, and the first process to exit takes the container down.
 
@@ -74,7 +77,7 @@ Each site version runs in its own isolate with:
 - no network, unless the operator allowlists hosts for that site;
 - per-site CPU, request, object and memory limits.
 
-Isolates share one process. This keeps apps out of each other's data and off the network by default, but it is not yet
+The isolates on a node share one process, which is why isolated apps get a node of their own. This keeps apps out of each other's data and off the network by default, but it is not yet
 a proven boundary against deliberately hostile code; that is a goal, not a current claim. See
 [Security](/reference/security).
 

@@ -13,6 +13,7 @@ Booleans are `true`/`false`. Values in a compose file are strings unless the fil
 | `HAMSTR_CRUMB_PORTS` | `20000-20999` | Home mode: the host ports crumbs may use. |
 | `HTTP_PORT` | `8000` | The container's plain-HTTP port. |
 | `HTTPS_PORT` | `8443` | The container's HTTPS port. |
+| `HAMSTR_ISOLATED_APPS` | `on` | `off` runs no second node for [isolated apps](/using/apps#where-an-app-runs) and saves about 30 MB of memory. Apps that are isolated stop working until it is on again; set them to Normal first. |
 | `CELLD_LOG` | `warn` | celld's log level (`RUST_LOG`). `info` adds several routine lines a second. |
 | `TZ` | UTC | Used for log timestamps and anything that schedules. |
 
@@ -77,6 +78,7 @@ Per-site limits protect the node from one app taking everything. The defaults ar
 | `S3_FSYNC` | `true` | Flush each object to disk before acknowledging it. `false` is faster but a crash can lose the last writes. |
 | `HAMSTR_DATA` | `/data` | Root of all state. Only useful for tests. |
 | `PORT` | `3000` | Hamstr's own listener; internal. |
+| `CELLD_ISOLATED_API` and `ISOLATED_*` | — | Compose stack only: the node for isolated apps, with the `isolated` profile. The appliance sets them itself. |
 | `CELLD_MEM_LIMIT` | — | Compose stack only: the celld service's memory limit (the appliance has one limit for everything). |
 
 ## Setting them

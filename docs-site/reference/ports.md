@@ -16,6 +16,7 @@ networking does not collide with other services.
 | `47170` | VersityGW (S3) | loopback | |
 | `47180` | celld | loopback | |
 | `47181` | celld internal | loopback | |
+| `47270`, `47280`, `47281` | the same three for isolated apps | loopback | Not with `HAMSTR_ISOLATED_APPS=off`. |
 
 Default host mappings:
 
@@ -42,6 +43,7 @@ The stack publishes nothing directly; Traefik routes to containers on the extern
 | `celld-demo` | 8080 | Traefik for `demo-*` hostnames, store profile |
 | `store-db` | 5432 | The stack's internal network only |
 | `s3` | 7070 | The stack's internal network only |
+| `celld-isolated`, `s3-isolated` | 8080, 7070 | Hamstr only, on a network of their own (`isolated` profile) |
 
 The dashboard's admin API alias `admin.internal` exists only on the project network.
 

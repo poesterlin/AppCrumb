@@ -10,6 +10,7 @@ const map = {
 	dns_provider: "DNS_PROVIDER",
 	name_service_url: "NAME_SERVICE_URL",
 	address: "ADDRESS_IPV4",
+	isolated_apps: "HAMSTR_ISOLATED_APPS",
 	acme_email: "ACME_EMAIL",
 	hamstr_host: "HAMSTR_HOST",
 	crumb_domain: "HAMSTR_CRUMB_DOMAIN",

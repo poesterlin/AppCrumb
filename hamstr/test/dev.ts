@@ -4,17 +4,18 @@
 //
 //   node hamstr/test/dev.ts          (Ctrl+C to stop; everything is temporary)
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Node } from "../../tests/harness.ts";
 import { createStore } from "../../store/server.ts";
 import { createHamstr } from "../server.ts";
-import { Browser, mockIdp } from "./helpers.ts";
+import { Browser, mockIdp, tearDown } from "./helpers.ts";
 
 const PORT = Number(process.env.HAMSTR_DEV_PORT ?? 8795);
 const dir = mkdtempSync(join(tmpdir(), "hamstr-dev-"));
 const node = new Node(Number(process.env.HAMSTR_DEV_CELLD_PORT ?? 8796));
+const second = new Node(node.port + 1); // for isolated apps
 const store = createStore({ dataDir: join(dir, "store"), rateLimit: false, logging: false });
 const idp = await mockIdp();
 idp.nextUser = { sub: "u-ada", email: "ada@example.com", name: "Ada Lovelace", username: "ada" };
@@ -33,7 +34,7 @@ for (const app of ["pinboard"]) {
 		}).on("close", (code) => (code === 0 ? ok() : fail(new Error(`publishing ${app} failed`)))),
 	);
 }
-await node.start();
+await Promise.all([node.start(), second.start()]);
 // A celld site that asks for sign-in, so Settings → Sites has something to show.
 {
 	const site = join(dir, "family-site");
@@ -53,6 +54,8 @@ const hamstr = createHamstr({
 	celldApi: `http://127.0.0.1:${node.port}`,
 	adminToken: node.adminToken,
 	proxyToken: node.proxyToken,
+	isolated: { api: `http://127.0.0.1:${second.port}`, adminToken: second.adminToken, proxyToken: second.proxyToken },
+	isolationGap: process.env.HAMSTR_ISOLATION_GAP,
 	secret: "dev",
 	oidc: { issuer: idp.issuer, clientId: idp.clientId, clientSecret: idp.clientSecret },
 });
@@ -81,11 +84,7 @@ await hamstr.listen(PORT, "127.0.0.1");
 console.log(`Hamstr dev: http://hamstr.localhost:${PORT}  (you sign in as Ada; store ${storeBase})`);
 
 const stop = async () => {
-	await hamstr.close();
-	await node.stop();
-	await store.close();
-	await idp.close();
-	rmSync(dir, { recursive: true, force: true });
+	await tearDown({ hamstr, nodes: [node, second], store, idp, dir });
 	process.exit(0);
 };
 process.on("SIGINT", stop);

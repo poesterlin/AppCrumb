@@ -492,6 +492,10 @@ services:
       ADMIN_HOST: admin.internal
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       PROXY_TOKEN: ${HAMSTR_PROXY_TOKEN:-}
+      # The node for isolated apps (profile "isolated"). Empty: every app is normal.
+      CELLD_ISOLATED_API: ${CELLD_ISOLATED_API:-}
+      ISOLATED_ADMIN_TOKEN: ${ISOLATED_ADMIN_TOKEN:-}
+      ISOLATED_PROXY_TOKEN: ${ISOLATED_PROXY_TOKEN:-}
       HAMSTR_SECRET: ${HAMSTR_SECRET:-}
       # Seeds the first sign-in provider on a fresh install; afterwards
       # Settings → Sign-in manages providers and these are ignored.
@@ -523,6 +527,7 @@ services:
     logging: *logging
     networks:
       - default
+      - isolated
       - traefik_web
     labels:
       - 'traefik.enable=true'
@@ -537,6 +542,85 @@ services:
       - 'traefik.http.routers.hamstr-crumbs.priority=20'
       - 'traefik.http.routers.hamstr-crumbs.service=hamstr'
       - 'traefik.http.services.hamstr.loadbalancer.server.port=3000'
+
+  # A second store and celld node for the apps that run isolated in Hamstr
+  # (docs/SECURITY.md, "Isolated apps"). Off unless COMPOSE_PROFILES includes
+  # "isolated" and CELLD_ISOLATED_API is set (see .env.example). It shares nothing
+  # with the node above: its own store, keys, tokens, volumes and network. Only
+  # Hamstr is on both networks, so code that breaks out of this node reaches
+  # Hamstr's sign-in page and the internet, but no other service of this stack.
+  s3-isolated:
+    profiles: ["isolated"]
+    image: versity/versitygw:v1.10.0
+    restart: unless-stopped
+    environment:
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARG: /data
+      VGW_FSYNC: ${S3_FSYNC:-true}
+      ROOT_ACCESS_KEY_ID: ${ISOLATED_S3_ACCESS_KEY:-}
+      ROOT_SECRET_ACCESS_KEY: ${ISOLATED_S3_SECRET_KEY:-}
+    volumes:
+      - s3-isolated-data:/data
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "wget -S -O /dev/null http://127.0.0.1:7070/ 2>&1 | grep -q 'HTTP/'"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging: *logging
+    networks:
+      - isolated
+
+  celld-isolated:
+    profiles: ["isolated"]
+    build:
+      context: .
+      dockerfile: node/Dockerfile
+      target: hosting
+    image: celld-sites-node
+    restart: unless-stopped
+    init: true
+    depends_on:
+      s3-isolated:
+        condition: service_healthy
+        restart: true
+    environment:
+      CELLD_BUCKET: s3://celld
+      S3_ENDPOINT: http://s3-isolated:7070
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${ISOLATED_S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${ISOLATED_S3_SECRET_KEY:-}
+      ADMIN_TOKEN: ${ISOLATED_ADMIN_TOKEN:-}
+      READ_TOKEN: ${ISOLATED_READ_TOKEN:-}
+      PROXY_TOKEN: ${ISOLATED_PROXY_TOKEN:-}
+      ADMIN_HOST: admin.internal
+      SITE_TIMEOUT_SECS: ${SITE_TIMEOUT_SECS:-30}
+      SITE_MAX_INFLIGHT: ${SITE_MAX_INFLIGHT:-128}
+      SITE_MAX_OBJECTS: ${SITE_MAX_OBJECTS:-1000}
+      SITE_MAX_SUBREQUESTS: ${SITE_MAX_SUBREQUESTS:-1000}
+      CELLD_LTX_RETENTION_SECS: ${CELLD_LTX_RETENTION_SECS:-3600}
+      CELLD_V8_HEAP_LIMIT_MB: ${CELLD_V8_HEAP_LIMIT_MB:-256}
+    volumes:
+      - celld-isolated-state:/var/lib/celld
+    mem_limit: ${CELLD_ISOLATED_MEM_LIMIT:-4g}
+    stop_grace_period: 50s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/.well-known/celld/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    logging: *logging
+    networks:
+      - isolated
 
   # tsidp: a Tailscale-backed OIDC provider ("Sign in with Tailscale") for the
   # sign-in (Hamstr). Optional; any OIDC issuer works instead. Off unless
@@ -589,9 +673,13 @@ volumes:
   store-pg:
   demo-state:
   hamstr-data:
+  s3-isolated-data:
+  celld-isolated-state:
   tsidp-data:
 
 networks:
+  # Hamstr and the node for isolated apps.
+  isolated:
   traefik_web:
     external: true
 
